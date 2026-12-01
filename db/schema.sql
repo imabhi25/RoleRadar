@@ -82,6 +82,19 @@ CREATE TABLE sync_runs (
     error_message TEXT
 );
 
+CREATE TABLE ingestion_absences (
+    run_id INTEGER REFERENCES sync_runs(id) ON DELETE CASCADE,
+    source_job_id TEXT NOT NULL,
+    PRIMARY KEY (run_id, source_job_id)
+);
+
+CREATE TABLE ingestion_cooldowns (
+    source_name TEXT NOT NULL,
+    company_identifier TEXT NOT NULL,
+    retry_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (source_name, company_identifier)
+);
+
 -- Index on foreign key skill_id for fast reverse lookups and skill aggregation queries.
 CREATE INDEX idx_job_posting_skills_skill_id
 ON job_posting_skills(skill_id);

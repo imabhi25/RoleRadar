@@ -4,9 +4,17 @@ on:
   schedule:
     - cron: '0 */3 * * *'
   workflow_dispatch:
+    inputs:
+      probe_workday:
+        description: One read-only RBC list request from this runner (no database)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
-  group: production-ingestion
+  group: ${{ inputs.probe_workday && 'workday-egress-probe' || 'production-ingestion' }}
   cancel-in-progress: false
 
 jobs:
@@ -16,6 +24,8 @@ jobs:
     # A full pass over every target (some boards list thousands of postings) can exceed an hour; the three-hour
     # schedule and the concurrency group above prevent overlapping runs.
     timeout-minutes: 180
+    outputs:
+      breaches: ${{ steps.sync.outputs.breaches }}
 
     steps:
       - name: Check out repository
@@ -32,8 +42,40 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Probe Workday from hosted egress
+        if: ${{ inputs.probe_workday }}
+        run: |
+          python - <<'PYTHON'
+          from ingestion.http_client import HardenedHttpClient
+          url = "https://rbc.wd3.myworkdayjobs.com/wday/cxs/rbc/RBCGLOBAL1/jobs"
+          with HardenedHttpClient() as client:
+              payload = client.post_json(url, {"limit": 20, "offset": 0, "searchText": "", "appliedFacets": {}}, attempts=1)
+              assert isinstance(payload.get("jobPostings"), list)
+              print(f"HTTP 200. RBC returned a jobs list with reported total {payload.get('total')}.")
+          PYTHON
+
       - name: Ingest Direct ATS Targets
+        id: sync
+        if: ${{ !inputs.probe_workday }}
         env:
+          # Remove when Workday moves to approved egress.
+          KNOWN_DEGRADED_PROVIDERS: workday
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -m ingestion.cli --all
+          python -m ingestion.scheduled
+
+  alert:
+    needs: ingest-jobs
+    if: ${{ always() && !inputs.probe_workday && (needs.ingest-jobs.result == 'success' || needs.ingest-jobs.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconcile ingestion incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_RESULT: ${{ needs.ingest-jobs.result }}
+          ACTIVE_BREACHES: ${{ needs.ingest-jobs.outputs.breaches }}
+        run: python3 ingestion/incident.py

@@ -1,0 +1,95 @@
+"""Production batch policy. Single-company replays retain the CLI's strict exit status."""
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from html import escape
+import json
+import logging
+import os
+
+from api.database import get_db_connection
+from ingestion.cli import load_target_companies
+from ingestion.pipeline import sync_company
+
+
+def scheduled_targets(targets, run_number):
+    workday = sorted(t["identifier"] for t in targets if t["ats"] == "workday")
+    due = set(workday[(run_number - 1) % 3::3])
+    return [t for t in targets if t["ats"] != "workday" or t["identifier"] in due]
+
+
+def last_successes():
+    with closing(get_db_connection()) as conn, conn.cursor() as cur:
+        cur.execute("""SELECT source_name, company_identifier, max(completed_at)
+                       FROM sync_runs WHERE status = 'success' GROUP BY 1, 2""")
+        return {(source, identifier): stamp for source, identifier, stamp in cur}
+
+
+def assess(targets, results, successes, now, known_degraded=()):
+    cutoff = now - timedelta(hours=36)
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    stale = [t for t in targets if (successes.get((t["ats"], t["identifier"])) or never) < cutoff]
+    degraded = Counter(r["ats"] for r in results if r["status"] != "success")
+    stale_counts = Counter(t["ats"] for t in stale)
+    counts = Counter(t["ats"] for t in targets)
+    warnings = [
+        f"{provider}: {degraded[provider]} degraded due, {stale_counts[provider]} stale configured (known degradation)."
+        for provider in sorted(known_degraded) if degraded[provider] or stale_counts[provider]
+    ]
+
+    # Exclude known providers from both sides of each ratio so they cannot trigger or dilute an incident.
+    breaches = {}
+    if not targets or (not results and any(t["ats"] not in known_degraded for t in targets)):
+        breaches["empty-batch"] = "No configured or due employers."
+    for metric, affected, population in (
+        ("degraded", degraded, results), ("stale", stale_counts, targets)
+    ):
+        eligible = sum(t["ats"] not in known_degraded for t in population)
+        affected_count = sum(n for p, n in affected.items() if p not in known_degraded)
+        if affected_count * 10 > eligible * 3:
+            for provider in sorted(affected.keys() - known_degraded):
+                breaches[f"{metric}-ratio/{provider}"] = (
+                    f"{provider}: {affected[provider]} {metric}; total {affected_count}/{eligible} exceeds 30%."
+                )
+    for provider, total in counts.items():
+        if provider not in known_degraded and stale_counts[provider] == total:
+            breaches[f"provider-stale/{provider}"] = f"{provider}: all {total} employers stale for 36 hours."
+    return breaches, warnings, stale
+
+
+def main():
+    targets = load_target_companies()
+    due = scheduled_targets(targets, int(os.environ["GITHUB_RUN_NUMBER"]))
+    results = []
+    for target in due:
+        try:
+            result = sync_company(target)
+        except Exception as err:
+            logging.exception("Could not finish sync for %s", target["name"])
+            result = {"company": target["name"], "status": "failed", "error_message": str(err)}
+        results.append({**result, "ats": target["ats"]})
+    known = {p.strip().lower() for p in os.getenv("KNOWN_DEGRADED_PROVIDERS", "").split(",") if p.strip()}
+    breaches, warnings, stale = assess(targets, results, last_successes(), datetime.now(timezone.utc), known)
+    for warning in warnings:
+        print(f"::warning::{warning}")
+    if output := os.getenv("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as out:
+            print("breaches=" + json.dumps(sorted(breaches)), file=out)
+    lines = [f"Employers due: {len(due)}/{len(targets)}. Outcomes: {dict(Counter(r['status'] for r in results))}."]
+    for result in results:
+        if result["status"] != "success":
+            reason = " ".join((result.get("error_message") or "Unknown failure").splitlines())
+            lines.append(f"{result['company']} ({result['status']}): {reason[:500]}")
+    if stale:
+        lines.append("No full success within 36 hours: " + ", ".join(t["name"] for t in stale))
+    lines.extend(warnings)
+    lines.extend(breaches.values())
+    print("\n".join(lines))
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write("<pre>" + escape("\n".join(lines)) + "</pre>\n")
+    return int(bool(breaches))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

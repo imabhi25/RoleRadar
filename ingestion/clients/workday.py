@@ -20,14 +20,13 @@ request succeeded. Anything less leaves fetch_complete=False / parse_error_count
 which makes the pipeline suppress tombstoning.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from ingestion.base import BaseATSClient, FetchResult, RawJobPosting
-from ingestion.http_client import IngestionFetchError
+from ingestion.http_client import IngestionFetchError, RateLimited
 from ingestion.workday_locations import canonical_country_name, is_home_word, normalize_workday_location
 from ingestion.normalizer import (
     STUDENT_ENGINEER_REGEX,
@@ -89,8 +88,6 @@ class WorkdayClient(BaseATSClient):
     PAGE_SIZE = 20            # Workday rejects larger pages
     MAX_RESULTS = 2000        # Workday truncates result sets at 2000; treat a total at the ceiling as incomplete
     MAX_PAGES = 200
-    DETAIL_WORKERS = 8
-    LIST_WORKERS = 4
 
     def _api_base(self, tenant: str, pod: str, site: str) -> str:
         return f"https://{tenant}.{pod}.myworkdayjobs.com/wday/cxs/{tenant}/{site}"
@@ -171,15 +168,15 @@ class WorkdayClient(BaseATSClient):
                 res = self.http_client.post_json(
                     list_url, {"appliedFacets": applied, "limit": self.PAGE_SIZE, "offset": off, "searchText": ""}
                 )
+            except RateLimited:
+                raise
             except IngestionFetchError as err:
                 logger.error("Workday page at offset %d failed (%s); slice is partial", off, err)
                 return None
             return res if isinstance(res, dict) and isinstance(res.get("jobPostings"), list) else None
 
-        # Fetch pages concurrently so the crawl is short (long crawls see the list shift under them).
-        with ThreadPoolExecutor(max_workers=self.LIST_WORKERS) as pool:
-            pages_data = list(pool.map(fetch_page, offsets))
-        for payload in pages_data:
+        for offset in offsets:
+            payload = fetch_page(offset)
             if payload is None:
                 complete = False
                 continue
@@ -210,6 +207,8 @@ class WorkdayClient(BaseATSClient):
                             items.append(item)
                         resolved = True
                         break
+            except RateLimited:
+                raise
             except IngestionFetchError:
                 pass
             if not resolved:
@@ -226,6 +225,8 @@ class WorkdayClient(BaseATSClient):
                 } if isinstance(recheck, dict) else None
                 if not isinstance(recheck, dict) or recheck.get("total") != total or (dup_seen and now_paths != first_page_paths):
                     complete = False
+            except RateLimited:
+                raise
             except IngestionFetchError:
                 complete = False
         if unresolved_stubs:
@@ -352,12 +353,13 @@ class WorkdayClient(BaseATSClient):
         def safe_build(item: Dict[str, Any]) -> Tuple[Optional[RawJobPosting], bool]:
             try:
                 return build(item), False
+            except RateLimited:
+                raise
             except IngestionFetchError as err:
                 logger.warning("%s: Workday detail fetch failed for %s: %s", company_name, item.get("externalPath"), err)
                 return None, True
 
-        with ThreadPoolExecutor(max_workers=self.DETAIL_WORKERS) as pool:
-            results = list(pool.map(safe_build, entries))
+        results = map(safe_build, entries)
 
         postings: List[RawJobPosting] = []
         for posting, failed in results:
