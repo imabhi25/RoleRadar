@@ -573,5 +573,75 @@
     "tagline": "AI-powered business communications",
     "description": "Dialpad provides cloud software for business calling, messaging and meetings, with AI features such as call transcription and summaries. Teams and contact centres use it to handle customer and internal conversations.",
     "sourceUrl": "https://www.dialpad.com/"
+  },
+  "kabam.com": {
+    "tagline": "Mobile game development",
+    "description": "Kabam develops games including Marvel Contest of Champions, made by its Vancouver studio, and Shop Titans, which it released on mobile and later on Steam.",
+    "sourceUrl": "https://kabam.com/about/"
+  },
+  "cclim.cclgroup.com": {
+    "tagline": "Quantitative equity investing",
+    "description": "Connor, Clark & Lunn Investment Management's quantitative equity team uses mathematical models to find investment opportunities. Its engineers build the systems the team uses to research, construct and trade portfolios.",
+    "sourceUrl": "https://cclim.cclgroup.com/q/"
+  },
+  "systemex.com": {
+    "tagline": "Industrial automation and consulting",
+    "description": "Systemex designs and integrates automated production and warehouse systems. Its industrial consulting team helps operators commission equipment and keep it running reliably.",
+    "sourceUrl": "https://www.systemex.com/"
+  },
+  "shyftlabs.io": {
+    "tagline": "Enterprise data and AI",
+    "description": "ShyftLabs helps retailers combine customer, sales and operational data to make pricing decisions and forecast demand.",
+    "sourceUrl": "https://shyftlabs.io/industries/retail"
+  },
+  "aon3d.com": {
+    "tagline": "Industrial 3D printing",
+    "description": "AON3D develops industrial 3D printers and software for making parts from high-performance polymers. Its Montreal team designs printers that can use materials from different suppliers.",
+    "sourceUrl": "https://www.aon3d.com/about/"
+  },
+  "appnovation.com": {
+    "tagline": "Digital product design and engineering",
+    "description": "Appnovation helps clients design and build digital products, connect technology platforms and put generative AI tools into use. It also provides ongoing support for those systems.",
+    "sourceUrl": "https://www.appnovation.com/services"
+  },
+  "magnetforensics.com": {
+    "tagline": "Digital forensics software",
+    "description": "Magnet Forensics makes software that investigators use to recover, analyze and share digital evidence from sources such as mobile devices and computers.",
+    "sourceUrl": "https://www.magnetforensics.com/"
+  },
+  "viggle.ai": {
+    "tagline": "AI video and character animation",
+    "description": "Viggle AI builds models that let creators control how characters move in videos. Its tools can animate a still image or replace a character in existing footage.",
+    "sourceUrl": "https://viggle.ai/about-us"
+  },
+  "georgian.io": {
+    "tagline": "Software investment and AI research",
+    "description": "Georgian invests in growing companies that sell software to other businesses. Its AI Lab pairs engineers and machine learning specialists with portfolio companies to prototype and develop products.",
+    "sourceUrl": "https://georgian.io/for-ceos"
+  },
+  "autotrader.ca": {
+    "tagline": "Canadian vehicle marketplace",
+    "description": "AutoTrader.ca helps people buy and sell new and used vehicles in Canada. Shoppers can compare models and search listings by location, price and mileage.",
+    "sourceUrl": "https://www.autotrader.ca/cars/"
+  },
+  "kepler.space": {
+    "tagline": "Satellite communications",
+    "description": "Kepler Communications designs and deploys satellites that relay data between spacecraft. Its Toronto team builds optical communications infrastructure for missions in low Earth orbit and beyond.",
+    "sourceUrl": "https://kepler.space/about/"
+  },
+  "tobogganlabs.com": {
+    "tagline": "AI and software engineering for healthcare",
+    "description": "Toboggan Labs is a Montreal consultancy that builds software for healthcare organizations. Its engineers prototype and test ways to apply AI to healthcare problems.",
+    "sourceUrl": "https://tobogganlabs.com/en/blog/2025-12-10-we-are-now-toboggan-labs"
+  },
+  "fellow.ai": {
+    "tagline": "AI meeting assistant",
+    "description": "Fellow makes software that prepares meeting agendas, records conversations and turns them into transcripts, summaries and action items that teams can revisit.",
+    "sourceUrl": "https://fellow.ai/about"
+  },
+  "gomaterials.com": {
+    "tagline": "Wholesale plant sourcing",
+    "description": "GoMaterials helps landscapers buy plants for projects. Its platform compares supplier prices, availability and delivery costs, and its team coordinates orders and delivery to the job site.",
+    "sourceUrl": "https://gomaterials.com/"
   }
 }
