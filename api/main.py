@@ -109,7 +109,7 @@ async def add_security_headers(request, call_next):
 # The newest migration this code depends on (search_words, sync-freshness indexes). /api/health reports 503 until the
 # database has it, so a deploy that outruns the migrate workflow is visible to monitoring instead of serving 500s.
 # tests/test_health_and_freshness.py fails if this falls behind the newest file in db/migrations/.
-REQUIRED_SCHEMA_VERSION = "017_search_words_and_sync_freshness.sql"
+REQUIRED_SCHEMA_VERSION = "018_ingestion_state.sql"
 # Columns the public queries read; a cheap LIMIT 0 select proves they exist without touching any rows.
 _HEALTH_COLUMNS_SQL = "SELECT search_words, search_document, experience_level, last_seen_at FROM job_postings LIMIT 0"
 
