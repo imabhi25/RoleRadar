@@ -492,6 +492,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     filters.country[0] === "Canada" &&
     (filters.location?.length ?? 0) === 0 &&
     filters.role_type.length === 0 &&
+    filters.term.length === 0 &&
     expLevels.length === 2 &&
     expLevels.includes("internship") &&
     expLevels.includes("entry");
@@ -499,6 +500,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     filters.country.length === 0 &&
     (filters.location?.length ?? 0) === 0 &&
     filters.role_type.length === 0 &&
+    filters.term.length === 0 &&
     expLevels.length === 0;
   const activeSortLabel = SORT_OPTIONS.find((o) => o.value === (filters.sort || "recommended"))?.label ?? "Recommended (Canada-first)";
   const landingScopeText = isEarlyCareerCanada
@@ -516,6 +518,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     : `Filtered roles · Sorted by ${activeSortLabel}`;
 
   const handleSelectEarlyCareerCanada = () => {
+    if (isEarlyCareerCanada) return;
     onFiltersChange(
       {
         ...filters,
@@ -531,6 +534,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
   };
 
   const handleSelectAllRoles = () => {
+    if (isAllRoles) return;
     onFiltersChange(
       {
         ...filters,

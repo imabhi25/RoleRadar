@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, type SourceStatus } from "../api/client";
 import { formatSource } from "../utils/formatters";
 
-// Match the backend /api/sources/status 24-hour freshness SLO.
-const STALE_HOURS = 24;
+// Match the backend /api/sources/status 24-hour freshness SLO when not supplied per-source.
+const DEFAULT_STALE_HOURS = 24;
+const HOUR_MS = 60 * 60 * 1000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const refreshDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 type SourceHealthState = "degraded" | "stale" | "unknown" | "healthy";
@@ -16,21 +18,73 @@ const STATE_ORDER: Record<SourceHealthState, number> = {
   healthy: 3,
 };
 
+function resolveSloHours(source: SourceStatus): number {
+  return typeof source.freshness_slo_hours === "number" &&
+    Number.isFinite(source.freshness_slo_hours) &&
+    source.freshness_slo_hours > 0
+    ? source.freshness_slo_hours
+    : DEFAULT_STALE_HOURS;
+}
+
 export const SourceStatusNote: React.FC = () => {
   const [sources, setSources] = useState<SourceStatus[] | "unavailable" | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const loadStatus = useCallback(() => {
+    abortRef.current?.abort();
     const controller = new AbortController();
+    abortRef.current = controller;
     apiClient
       .getSourceStatus(controller.signal)
       .then((data) => {
-        if (!controller.signal.aborted) setSources(data);
+        if (controller.signal.aborted) return;
+        setSources(Array.isArray(data) ? data : "unavailable");
+        setNow(Date.now());
       })
       .catch(() => {
         if (!controller.signal.aborted) setSources("unavailable");
       });
-    return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    loadStatus();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        loadStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      abortRef.current?.abort();
+    };
+  }, [loadStatus]);
+
+  useEffect(() => {
+    if (!Array.isArray(sources) || sources.length === 0) return;
+    let earliestExpiry: number | null = null;
+    for (const source of sources) {
+      if (source.status === "stale" || (typeof source.companies_stale === "number" && source.companies_stale > 0)) {
+        continue;
+      }
+      const sloMs = resolveSloHours(source) * HOUR_MS;
+      const freshnessRaw = source.oldest_success_at !== undefined ? source.oldest_success_at : source.last_success_at;
+      const freshnessTs = Date.parse(freshnessRaw ?? "");
+      if (!Number.isFinite(freshnessTs)) continue;
+      const expiry = freshnessTs + sloMs;
+      if (expiry > now && (earliestExpiry === null || expiry < earliestExpiry)) {
+        earliestExpiry = expiry;
+      }
+    }
+    if (earliestExpiry === null) return;
+    const delay = Math.min(Math.max(0, earliestExpiry - now) + 50, MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      setNow(Date.now());
+      loadStatus();
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [sources, now, loadStatus]);
 
   if (sources === null) return null;
   if (sources === "unavailable") {
@@ -47,27 +101,41 @@ export const SourceStatusNote: React.FC = () => {
     );
   }
 
-  const cutoff = Date.now() - STALE_HOURS * 60 * 60 * 1000;
   const stale: string[] = [];
+  const staleSloHours = new Set<number>();
   let latestSuccess: number | null = null;
 
   const classified = sources.map((source) => {
-    const timestamp = Date.parse(source.last_success_at ?? "");
-    const hasSuccess = Number.isFinite(timestamp);
-    if (hasSuccess && (latestSuccess === null || timestamp > latestSuccess)) {
-      latestSuccess = timestamp;
+    const sloHours = resolveSloHours(source);
+    const cutoff = now - sloHours * HOUR_MS;
+
+    const latestTs = Date.parse(source.last_success_at ?? "");
+    if (Number.isFinite(latestTs) && (latestSuccess === null || latestTs > latestSuccess)) {
+      latestSuccess = latestTs;
     }
-    const isStale = !hasSuccess || timestamp < cutoff;
-    if (isStale) stale.push(source.source_name);
+
+    const freshnessRaw = source.oldest_success_at !== undefined ? source.oldest_success_at : source.last_success_at;
+    const freshnessTs = Date.parse(freshnessRaw ?? "");
+    const hasFreshnessTs = Number.isFinite(freshnessTs);
+
+    const isServerStale =
+      source.status === "stale" ||
+      (typeof source.companies_stale === "number" && source.companies_stale > 0);
+    const isClockStale = !hasFreshnessTs || freshnessTs < cutoff;
+    const isStale = isServerStale || isClockStale;
+    if (isStale) {
+      stale.push(source.source_name);
+      staleSloHours.add(sloHours);
+    }
 
     const isDegraded = source.companies_degraded > 0 || source.status === "degraded";
     const state: SourceHealthState = isDegraded
       ? "degraded"
       : isStale
       ? "stale"
-      : source.status === "unknown"
-      ? "unknown"
-      : "healthy";
+      : source.status === "healthy"
+      ? "healthy"
+      : "unknown";
 
     return { source, state, isDegraded, isStale };
   });
@@ -75,15 +143,16 @@ export const SourceStatusNote: React.FC = () => {
   const degraded = classified.filter((item) => item.isDegraded).map((item) => item.source);
   const count = degraded.reduce((sum, source) => sum + source.companies_degraded, 0);
   const latest = latestSuccess === null ? null : new Date(latestSuccess);
+  const displaySloHours = staleSloHours.size === 1 ? [...staleSloHours][0] : DEFAULT_STALE_HOURS;
 
   const bannerStatus: BannerStatus =
-    sources.length === 0 || latest === null
+    sources.length === 0
       ? "unavailable"
       : degraded.length > 0
       ? "degraded"
       : stale.length > 0
       ? "stale"
-      : classified.some((item) => item.state === "unknown")
+      : latest === null || classified.some((item) => item.state === "unknown")
       ? "unknown"
       : "healthy";
 
@@ -106,6 +175,8 @@ export const SourceStatusNote: React.FC = () => {
       ? "All sources healthy"
       : bannerStatus === "degraded" || bannerStatus === "stale"
       ? "Partial source freshness"
+      : bannerStatus === "unavailable"
+      ? "Source status unavailable"
       : "Source status incomplete";
 
   const sortedSources = [...classified].sort(
@@ -137,7 +208,9 @@ export const SourceStatusNote: React.FC = () => {
                   ? `${item.source.companies_degraded} degraded`
                   : "Degraded"
                 : item.isStale
-                ? "Stale"
+                ? item.source.companies_stale && item.source.companies_stale > 0
+                  ? `${item.source.companies_stale} stale`
+                  : "Stale"
                 : item.state === "unknown"
                 ? "Unknown"
                 : "Healthy";
@@ -163,7 +236,7 @@ export const SourceStatusNote: React.FC = () => {
       )}
       {stale.length > 0 && (
         <p data-testid="source-stale">
-          No successful refresh in the last {STALE_HOURS} hours for {stale.join(", ")}.
+          No successful refresh in the last {displaySloHours} hours for {stale.join(", ")}.
         </p>
       )}
     </div>

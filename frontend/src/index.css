@@ -3518,7 +3518,7 @@ textarea {
 .role-scope-btn {
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-muted);
+  color: #475569;
   font-size: var(--text-xs);
   font-weight: 600;
   padding: 5px 12px;
@@ -3536,6 +3536,14 @@ textarea {
   color: var(--primary);
   border-color: var(--control-border);
   box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .role-scope-btn {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .role-scope-btn:hover {
+  color: var(--text-main);
 }
 
 [data-theme="dark"] .role-scope-btn.is-active {

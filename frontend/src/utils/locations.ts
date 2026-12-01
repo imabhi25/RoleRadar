@@ -43,26 +43,28 @@ const CANADIAN_PROVINCES: ReadonlyArray<[string, string[]]> = [
 ];
 const CANADIAN_PROVINCE_CODES = new Set(CANADIAN_PROVINCES.map(([code]) => code.toUpperCase()));
 const CANADIAN_PROVINCE_NAMES = new Set(CANADIAN_PROVINCES.flatMap(([, names]) => names.filter((n) => n.length > 3)));
-const CANADIAN_METRO_PATTERNS: Record<string, RegExp> = {
-  toronto: /\b(?:toronto|gta|greater toronto area|mississauga|brampton|markham|vaughan|richmond hill|oakville|burlington|milton|pickering|ajax|whitby|oshawa|newmarket|aurora|king|halton hills|caledon|scarborough|north york|etobicoke|(?<!new\s)york|east york)\b/i,
-  gta: /\b(?:toronto|gta|greater toronto area|mississauga|brampton|markham|vaughan|richmond hill|oakville|burlington|milton|pickering|ajax|whitby|oshawa|newmarket|aurora|king|halton hills|caledon|scarborough|north york|etobicoke|(?<!new\s)york|east york)\b/i,
-  vancouver: /\b(?:vancouver|greater vancouver|metro vancouver|burnaby|richmond|surrey|coquitlam|north vancouver|west vancouver|delta|langley|new westminster|port coquitlam|port moody)\b/i,
-  montreal: /\b(?:montreal|greater montreal|grand montreal|laval|longueuil|brossard|kirkland|dorval|pointe claire|pointe-claire|westmount|saint laurent|saint-laurent|boucherville|terrebonne)\b/i,
-  ottawa: /\b(?:ottawa|gatineau|national capital region|kanata|nepean|gloucester|orleans)\b/i,
-  waterloo: /\b(?:waterloo|kitchener|kitchener-waterloo|kw|cambridge|guelph)\b/i,
-  calgary: /\b(?:calgary|greater calgary|airdrie|cochrane|okotoks|chestermere)\b/i,
-  edmonton: /\b(?:edmonton|greater edmonton|st albert|st\. albert|sherwood park|spruce grove|leduc)\b/i,
-};
-const US_METRO_PATTERNS: Record<string, RegExp> = {
-  "san francisco, ca": /\b(?:san francisco|sf|south san francisco)\b/i,
-  "san francisco": /\b(?:san francisco|sf|south san francisco)\b/i,
-  sf: /\b(?:san francisco|sf)\b/i,
-  "new york, ny": /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i,
-  "new york": /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i,
-  nyc: /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i,
-  "seattle, wa": /\b(?:seattle|bellevue|redmond)\b/i,
-  seattle: /\b(?:seattle|bellevue|redmond)\b/i,
-};
+const CANADIAN_METRO_PATTERNS = new Map<string, RegExp>([
+  ["toronto", /\b(?:toronto|gta|greater toronto area|mississauga|brampton|markham|vaughan|richmond hill|oakville|burlington|milton|pickering|ajax|whitby|oshawa|newmarket|aurora|king|halton hills|caledon|scarborough|north york|etobicoke|(?<!new\s)york|east york)\b/i],
+  ["gta", /\b(?:toronto|gta|greater toronto area|mississauga|brampton|markham|vaughan|richmond hill|oakville|burlington|milton|pickering|ajax|whitby|oshawa|newmarket|aurora|king|halton hills|caledon|scarborough|north york|etobicoke|(?<!new\s)york|east york)\b/i],
+  ["vancouver", /\b(?:vancouver|greater vancouver|metro vancouver|burnaby|richmond|surrey|coquitlam|north vancouver|west vancouver|delta|langley|new westminster|port coquitlam|port moody)\b/i],
+  ["montreal", /\b(?:montreal|greater montreal|grand montreal|laval|longueuil|brossard|kirkland|dorval|pointe claire|pointe-claire|westmount|saint laurent|saint-laurent|boucherville|terrebonne)\b/i],
+  ["ottawa", /\b(?:ottawa|gatineau|national capital region|kanata|nepean|gloucester|orleans)\b/i],
+  ["waterloo", /\b(?:waterloo|kitchener|kitchener-waterloo|kw|cambridge|guelph)\b/i],
+  ["calgary", /\b(?:calgary|greater calgary|airdrie|cochrane|okotoks|chestermere)\b/i],
+  ["edmonton", /\b(?:edmonton|greater edmonton|st albert|st\. albert|sherwood park|spruce grove|leduc)\b/i],
+]);
+const US_METRO_PATTERNS = new Map<string, RegExp>([
+  ["san francisco, ca", /\b(?:san francisco|sf|south san francisco)\b/i],
+  ["san francisco", /\b(?:san francisco|sf|south san francisco)\b/i],
+  ["sf", /\b(?:san francisco|sf)\b/i],
+  ["new york, ny", /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i],
+  ["new york", /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i],
+  ["nyc", /\b(?:new york|nyc|new york city|manhattan|brooklyn)\b/i],
+  ["seattle, wa", /\b(?:seattle|bellevue|redmond)\b/i],
+  ["seattle", /\b(?:seattle|bellevue|redmond)\b/i],
+]);
+const UNAMBIGUOUS_CA_CITY_REGEX = /\b(?:toronto|montreal|ottawa|waterloo|calgary|edmonton|mississauga|markham|kitchener)\b/i;
+const UNAMBIGUOUS_US_CITY_REGEX = /\b(?:san francisco|new york|new york city|nyc|seattle)\b/i;
 
 function foldText(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -78,11 +80,18 @@ function inferCountryFromLocationText(raw: string): string {
   const text = (raw || "").trim();
   if (!text) return "";
   const folded = foldText(text);
-  if (/\b(?:united states|united states of america|usa|u\.s\.a\.|u\.s\.)\b/i.test(folded)) {
+  if (
+    /\b(?:united states|united states of america|usa|u\.s\.a\.)\b/i.test(folded)
+    || /\b(?:US|USA)\b/.test(text)
+    || /(?:^|[\s(,–—-])U\.S\.(?:[)\s,–—-]|$)/.test(text)
+  ) {
     return "United States";
   }
-  if (/\b(?:canada|can)\b/i.test(folded)) {
+  if (/\bcanada\b/i.test(folded) || /\bCAN\b/.test(text)) {
     return "Canada";
+  }
+  if (/\bunited kingdom\b/i.test(folded) || /\b(?:UK|GB|GBR)\b/.test(text) || /(?:^|[\s(,–—-])U\.K\.(?:[)\s,–—-]|$)/.test(text)) {
+    return "United Kingdom";
   }
   for (const name of CANADIAN_PROVINCE_NAMES) {
     if (new RegExp(`\\b${name.replace(/\s+/g, "\\s+")}\\b`, "i").test(folded)) return "Canada";
@@ -96,14 +105,11 @@ function inferCountryFromLocationText(raw: string): string {
   for (const token of tokens) {
     const upper = token.trim();
     if (CANADIAN_PROVINCE_CODES.has(upper)) return "Canada";
+    // Keep CA ambiguous without explicit US/Canada context (e.g. "Los Angeles, CA").
     if (upper !== "CA" && US_STATES.has(upper)) return "United States";
   }
-  for (const pattern of Object.values(CANADIAN_METRO_PATTERNS)) {
-    if (pattern.test(folded)) return "Canada";
-  }
-  for (const pattern of Object.values(US_METRO_PATTERNS)) {
-    if (pattern.test(folded)) return "United States";
-  }
+  if (UNAMBIGUOUS_CA_CITY_REGEX.test(folded)) return "Canada";
+  if (UNAMBIGUOUS_US_CITY_REGEX.test(folded)) return "United States";
   return "";
 }
 
@@ -111,11 +117,11 @@ function inferCountriesFromLocationFilters(filters: string[]): string[] {
   const countries = new Set<string>();
   for (const filter of filters) {
     const stripped = foldText(filter.replace(/\s*\([^)]*\)/g, ""));
-    if (CANADIAN_METRO_PATTERNS[stripped] || CANADIAN_PROVINCE_NAMES.has(stripped) || CANADIAN_PROVINCE_CODES.has(filter.trim().toUpperCase())) {
+    if (CANADIAN_METRO_PATTERNS.has(stripped) || CANADIAN_PROVINCE_NAMES.has(stripped) || CANADIAN_PROVINCE_CODES.has(filter.trim().toUpperCase())) {
       countries.add("Canada");
       continue;
     }
-    if (US_METRO_PATTERNS[foldText(filter)]) {
+    if (US_METRO_PATTERNS.has(foldText(filter))) {
       countries.add("United States");
       continue;
     }
@@ -146,11 +152,11 @@ function matchesLocationFilter(label: string, raw: string, country: string, filt
   const haystack = `${foldedLabel} ${foldedRaw}`;
 
   const metroKey = foldText(filterValue.replace(/\s*\([^)]*\)/g, ""));
-  const caMetro = CANADIAN_METRO_PATTERNS[metroKey];
+  const caMetro = CANADIAN_METRO_PATTERNS.get(metroKey);
   if (caMetro) {
     return (!country || country === "Canada") && caMetro.test(haystack);
   }
-  const usMetro = US_METRO_PATTERNS[foldedFilter];
+  const usMetro = US_METRO_PATTERNS.get(foldedFilter);
   if (usMetro) {
     return (!country || country === "United States") && usMetro.test(haystack);
   }
@@ -273,18 +279,19 @@ export function summarizeLocations(job: LocationSource, preference?: LocationPre
   type LocationEntry = { label: string; raw: string; country: string };
   const entries: LocationEntry[] = [];
   const pushSource = (raw: string, fallbackCountry: string) => {
-    const rawSegments = splitOutsideParentheses(raw || "", /[;|]+|\r?\n/)
+    const rawSegments = splitOutsideParentheses(raw || "", /[;|]+|\r?\n|\s+•\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (rawSegments.length > 1) {
       for (const seg of rawSegments) {
-        const inferred = inferCountryFromLocationText(seg);
-        const segCountry = inferred || normalizeCountryName(fallbackCountry) || fallbackCountry;
+        // Parse each multi-location segment independently so a job-level country never
+        // attaches to another country's city or an ambiguous segment like "Los Angeles, CA".
+        const segCountry = inferCountryFromLocationText(seg);
         const cleaned = cleanLocationDisplay(seg, segCountry, false).full;
         for (const piece of cleaned.split(" • ")) {
           const pretty = prettyLocationLabel(piece, segCountry);
           if (pretty) {
-            entries.push({ label: pretty, raw: seg, country: normalizeCountryName(segCountry) });
+            entries.push({ label: pretty, raw: seg, country: segCountry });
           }
         }
       }
@@ -298,7 +305,7 @@ export function summarizeLocations(job: LocationSource, preference?: LocationPre
         entries.push({
           label: pretty,
           raw: piece,
-          country: inferCountryFromLocationText(piece) || normalizedFallback,
+          country: normalizedFallback || inferCountryFromLocationText(piece),
         });
       }
     }
