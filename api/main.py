@@ -14,6 +14,7 @@ import sys
 from typing import Any, Dict, List, Optional, Union, Tuple
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 import psycopg2
 
@@ -21,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from api.database import get_db_cursor
+from api.database import close_pool, get_db_cursor
 from api.search_text import fold_search_clause, parse_search_query
 from main import CANONICAL_SKILL_NAMES
 from ingestion.freshness import (
@@ -46,19 +47,11 @@ logger = logging.getLogger("api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure database migrations are applied on startup (skip during pytest / unit tests)
-    is_testing = bool(os.getenv("PYTEST_CURRENT_TEST") or "unittest" in sys.modules or os.getenv("TESTING"))
-    if not os.getenv("SKIP_MIGRATIONS") and not is_testing:
-        try:
-            from db.migrate import run_migrations
-            logger.info("Checking and applying pending database migrations on startup...")
-            # Source identity changes wait for the production ingestion concurrency group.
-            # Render startup may occur while an older ingestion snapshot is still running.
-            run_migrations(defer_versions={"013_scope_workday_identities.sql"})
-            logger.info("Database migrations check complete.")
-        except Exception as err:
-            logger.warning("Database migrations on startup encountered an issue: %s", err)
+    # Schema changes are applied only by the dedicated "Migrate Database" workflow (db/migrate.py), never here: a
+    # migration racing a cold start on every serverless instance, with its failure swallowed into a log line, is how a
+    # deploy ends up serving a half-migrated schema while /api/health still says "healthy". Startup does no I/O.
     yield
+    close_pool()
 
 
 app = FastAPI(
@@ -113,23 +106,49 @@ async def add_security_headers(request, call_next):
     return response
 
 
+# The newest migration this code depends on (search_words, sync-freshness indexes). /api/health reports 503 until the
+# database has it, so a deploy that outruns the migrate workflow is visible to monitoring instead of serving 500s.
+# tests/test_health_and_freshness.py fails if this falls behind the newest file in db/migrations/.
+REQUIRED_SCHEMA_VERSION = "017_search_words_and_sync_freshness.sql"
+# Columns the public queries read; a cheap LIMIT 0 select proves they exist without touching any rows.
+_HEALTH_COLUMNS_SQL = "SELECT search_words, search_document, experience_level, last_seen_at FROM job_postings LIMIT 0"
+
+
 @app.get("/api/health")
 def health_check():
-    """Health check endpoint for deployment monitoring."""
-    db_status = "unknown"
+    """Liveness + readiness for monitors and load balancers.
+
+    200 only when the database answers AND its schema is the one this code was written for; otherwise 503, so an
+    uptime check, a deploy gate or a load balancer treats the instance as not ready. The body says which check failed;
+    driver error text is logged, never returned.
+    """
+    body = {
+        "status": "healthy",
+        "version": "0.3.0",
+        "commit": os.getenv("RENDER_GIT_COMMIT") or os.getenv("VERCEL_GIT_COMMIT_SHA"),
+        "database": "connected",
+        "schema": "ok",
+        "required_schema_version": REQUIRED_SCHEMA_VERSION,
+    }
     try:
         with get_db_cursor() as cur:
             cur.execute("SELECT 1;")
-            db_status = "connected"
+            try:
+                cur.execute("SELECT 1 FROM schema_migrations WHERE version = %s;", (REQUIRED_SCHEMA_VERSION,))
+                applied = cur.fetchone() is not None
+                cur.execute(_HEALTH_COLUMNS_SQL)
+            except psycopg2.Error as err:
+                if isinstance(err, (psycopg2.OperationalError, psycopg2.InterfaceError)):
+                    raise
+                logger.error("Health schema check failed: %s", err)
+                applied = False
+            if not applied:
+                body.update(status="unhealthy", schema="outdated")
     except Exception as err:
         logger.error("Health database check failed: %s", err)
-        db_status = "unavailable"
-    return {
-        "status": "healthy" if db_status == "connected" else "degraded",
-        "version": "0.3.0",
-        "commit": os.getenv("RENDER_GIT_COMMIT") or os.getenv("VERCEL_GIT_COMMIT_SHA"),
-        "database": db_status,
-    }
+        body.update(status="unhealthy", database="unavailable", schema="unknown")
+    status_code = 200 if body["status"] == "healthy" else 503
+    return JSONResponse(body, status_code=status_code, headers={"Cache-Control": "no-store"})
 
 
 # --- Response Models ---
@@ -252,6 +271,33 @@ class JobDetail(BaseModel):
     compensation: Optional[dict] = None
 
 
+# Freshness SLOs. A source whose employers have not all synced successfully within SOURCE_FRESHNESS_SLO_HOURS is
+# never reported "healthy"; a posting its employer's ATS has not confirmed within STALE_SOURCE_DAYS is not served.
+SOURCE_FRESHNESS_SLO_HOURS = int(os.getenv("SOURCE_FRESHNESS_SLO_HOURS", "24"))
+STALE_SOURCE_DAYS = int(os.getenv("STALE_SOURCE_DAYS", "7"))
+
+
+def get_source_sync_freshness_sql_predicate(table_alias: str = "jp", days: Optional[int] = None) -> str:
+    """Hide postings whose employer source has not successfully synced within STALE_SOURCE_DAYS.
+
+    Every successful sync that still lists a job bumps its last_seen_at (ingestion/pipeline.py), and a sync that no
+    longer lists it deactivates it. So "last_seen_at older than N days" means exactly "this employer has had no
+    successful sync confirming the job for N days" (the ingestion cron has been failing, the ATS is rate limiting us,
+    the board moved...). Such a job may long be closed, so it must not be shown as live, whatever its posted date.
+    Per posting rather than a join on sync_runs: no join, and it is served by idx_job_postings_active_last_seen.
+    """
+    window = int(STALE_SOURCE_DAYS if days is None else days)
+    return f"{table_alias}.last_seen_at >= NOW() - INTERVAL '{window} days'"
+
+
+def get_public_listing_sql_predicate(table_alias: str = "jp") -> str:
+    """The public window (age, ingestion/freshness.py) AND the source-sync freshness rule above."""
+    return (
+        f"({get_public_visibility_sql_predicate(table_alias=table_alias)} "
+        f"AND {get_source_sync_freshness_sql_predicate(table_alias)})"
+    )
+
+
 def get_deduplication_sql_predicate(table_alias: str = "jp") -> str:
     """Suppress only matching source identities or exact job URLs, never text similarity.
 
@@ -268,13 +314,17 @@ def get_deduplication_sql_predicate(table_alias: str = "jp") -> str:
           AND jp2.is_eligible_role = TRUE
           AND {get_user_facing_geography_sql_predicate(location_alias="l2")}
           AND jp2.source_name IN {official_sources_sql()}
+          AND {get_source_sync_freshness_sql_predicate("jp2")}
           AND jp2.id > {table_alias}.id
           AND {match}
     )"""
 
+    # Written as plain equalities (not NULLIF(jp2.source_job_id, '') = ...) so PostgreSQL can probe the unique
+    # (source_name, source_job_id) index; the NULLIF form forced a scan of every active row of the same source per
+    # candidate (~470k buffer hits for one search). Same truth table: '' never matches, NULL never matches.
     same_source_id = (
         f"jp2.source_name = {table_alias}.source_name "
-        f"AND NULLIF(jp2.source_job_id, '') = {table_alias}.source_job_id"
+        f"AND jp2.source_job_id = {table_alias}.source_job_id AND jp2.source_job_id <> ''"
     )
     same_url = (
         "NULLIF(split_part(jp2.source_url, '#', 1), '') = "
@@ -317,7 +367,7 @@ def get_target_postings_cte(extra_columns: str = "") -> str:
           AND jp.is_active = TRUE
           AND {geography_predicate}
           AND {dedup_predicate}
-          AND {get_public_visibility_sql_predicate(table_alias="jp")}
+          AND {get_public_listing_sql_predicate("jp")}
     ),
     target_postings AS (
         SELECT * FROM active_real
@@ -329,24 +379,36 @@ def get_target_postings_cte(extra_columns: str = "") -> str:
 
 class SourceStatus(BaseModel):
     source_name: str
-    status: str  # "healthy" | "degraded" | "unknown"
+    status: str  # "healthy" | "degraded" | "stale"
     companies_tracked: int
     companies_ok: int
     companies_degraded: int
+    companies_stale: int = 0
     active_jobs: int
     last_success_at: Optional[datetime] = None
+    oldest_success_at: Optional[datetime] = None
     last_attempt_at: Optional[datetime] = None
+    freshness_slo_hours: int = SOURCE_FRESHNESS_SLO_HOURS
 
 
 @app.get("/api/sources/status", response_model=List[SourceStatus])
-def get_source_status(official_only: bool = False):
-    """Per-source refresh health from each employer's most recent ingestion run.
+def get_source_status(response: Response, official_only: bool = False):
+    """Per-source refresh health, judged against a freshness SLO (SOURCE_FRESHNESS_SLO_HOURS, default 24h).
 
-    A source is "degraded" when any tracked employer's latest run failed or only partly succeeded (its jobs were
-    kept, not closed, in that case); "healthy" when every latest run succeeded. Error text is deliberately not
-    exposed here. Pass official_only=true for the sources used in the public jobs feed.
+    Per tracked employer (source_name, company_identifier) we take its latest finished run and its latest
+    *successful* run. A source is:
+
+    - "stale"    when any employer's last successful sync is older than the SLO, or it never succeeded. This is the
+                 check that was missing: when the ingestion cron dies before writing a run, every employer's
+                 *latest* run is still the old "success", so status alone said "healthy" weeks later;
+    - "degraded" when every employer is inside the SLO but some latest run failed or only partly succeeded;
+    - "healthy"  only when every employer's latest run succeeded AND succeeded inside the SLO.
+
+    last_success_at is the most recent success across the source, oldest_success_at the least recent (the one the SLO
+    is judged on). Error text is deliberately not exposed. official_only=true limits to the public feed's sources.
     """
-    source_filter = f"WHERE l.source_name IN {official_sources_sql()}" if official_only else ""
+    source_filter = f"WHERE t.source_name IN {official_sources_sql()}" if official_only else ""
+    slo_hours = int(SOURCE_FRESHNESS_SLO_HOURS)
     query = f"""
     WITH latest AS (
         SELECT DISTINCT ON (source_name, company_identifier)
@@ -355,48 +417,72 @@ def get_source_status(official_only: bool = False):
         WHERE status <> 'running'
         ORDER BY source_name, company_identifier, started_at DESC
     ), last_ok AS (
-        SELECT source_name, MAX(completed_at) AS at FROM sync_runs WHERE status = 'success' GROUP BY source_name
+        SELECT source_name, company_identifier, MAX(completed_at) AS at
+        FROM sync_runs WHERE status = 'success'
+        GROUP BY source_name, company_identifier
+    ), tracked AS (
+        SELECT l.source_name, l.company_identifier, l.status, l.started_at, o.at AS last_ok_at,
+               (o.at IS NULL OR o.at < NOW() - make_interval(hours => %s)) AS is_stale
+        FROM latest l
+        LEFT JOIN last_ok o USING (source_name, company_identifier)
     ), active AS (
         SELECT source_name, COUNT(*) AS n FROM job_postings WHERE is_active AND is_eligible_role GROUP BY source_name
     )
-    SELECT l.source_name,
+    SELECT t.source_name,
            COUNT(*) AS tracked,
-           COUNT(*) FILTER (WHERE l.status = 'success') AS ok,
-           COUNT(*) FILTER (WHERE l.status <> 'success') AS degraded,
+           COUNT(*) FILTER (WHERE t.status = 'success') AS ok,
+           COUNT(*) FILTER (WHERE t.status <> 'success') AS degraded,
+           COUNT(*) FILTER (WHERE t.is_stale) AS stale,
            COALESCE(MAX(a.n), 0) AS active_jobs,
-           MAX(o.at) AS last_success_at,
-           MAX(l.started_at) AS last_attempt_at
-    FROM latest l
-    LEFT JOIN last_ok o ON o.source_name = l.source_name
-    LEFT JOIN active a ON a.source_name = l.source_name
+           MAX(t.last_ok_at) AS last_success_at,
+           CASE WHEN bool_or(t.last_ok_at IS NULL) THEN NULL ELSE MIN(t.last_ok_at) END AS oldest_success_at,
+           MAX(t.started_at) AS last_attempt_at
+    FROM tracked t
+    LEFT JOIN active a ON a.source_name = t.source_name
     {source_filter}
-    GROUP BY l.source_name
-    ORDER BY l.source_name;
+    GROUP BY t.source_name
+    ORDER BY t.source_name;
     """
     try:
         with get_db_cursor() as cur:
-            cur.execute(query)
+            cur.execute(query, (slo_hours,))
             rows = cur.fetchall()
     except psycopg2.Error as err:
         logger.error("Database query failed in /api/sources/status: %s", err)
         raise HTTPException(status_code=500, detail="Database query error.")
+    # Monitoring data: short shared cache only, so a dashboard poll cannot hammer the database.
+    response.headers["Cache-Control"] = "public, max-age=30, s-maxage=60"
     return [
         {
             "source_name": r[0],
-            "status": "degraded" if r[3] else "healthy",
+            "status": "stale" if r[4] else ("degraded" if r[3] else "healthy"),
             "companies_tracked": r[1],
             "companies_ok": r[2],
             "companies_degraded": r[3],
-            "active_jobs": int(r[4]),
-            "last_success_at": r[5],
-            "last_attempt_at": r[6],
+            "companies_stale": r[4],
+            "active_jobs": int(r[5]),
+            "last_success_at": r[6],
+            "oldest_success_at": r[7],
+            "last_attempt_at": r[8],
+            "freshness_slo_hours": slo_hours,
         }
         for r in rows
     ]
 
 
+# Stats are aggregates over the whole public feed that only change when ingestion runs (a few times a day), and the
+# dashboard requests six of them per page view. Let browsers keep them for a minute and the CDN for five, and serve a
+# stale copy while revalidating, so most views never reach the function or the database.
+STATS_CACHE_CONTROL = "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+
+
+def _cache_stats(response: Response) -> None:
+    response.headers["Cache-Control"] = STATS_CACHE_CONTROL
+
+
 @app.get("/api/stats/overview", response_model=OverviewStats)
 def get_overview_stats(
+    response: Response,
     country: Optional[List[str]] = Query(default=None, description="Optional country scope, identical to /api/jobs (a job counts for a country when any of its locations is there)"),
 ):
     """
@@ -406,6 +492,7 @@ def get_overview_stats(
     Explicitly distinguishes total active postings from recently_posted_postings.
     With ?country=, every figure is scoped with the same rule /api/jobs uses, so the totals match the job list.
     """
+    _cache_stats(response)
     reject_nul(country)
     countries = canonicalize_countries(country)
     if countries:
@@ -469,11 +556,12 @@ def get_overview_stats(
 
 
 @app.get("/api/stats/countries", response_model=List[CountryStats])
-def get_country_stats():
+def get_country_stats(response: Response):
     """
     Returns geographic distribution of job postings ranked by count descending.
     Operates on the identical deduplicated population as /api/jobs and /api/stats/overview.
     """
+    _cache_stats(response)
     cte = get_target_postings_cte()
     query = f"""
     {cte},
@@ -516,11 +604,12 @@ def get_country_stats():
 
 
 @app.get("/api/stats/skills", response_model=List[SkillStats])
-def get_skill_stats():
+def get_skill_stats(response: Response):
     """
     Returns ranked skills by posting mentions and frequency percentage.
     Operates on the identical deduplicated population as /api/jobs and /api/stats/overview.
     """
+    _cache_stats(response)
     cte = get_target_postings_cte()
     query = f"""
     {cte}
@@ -557,11 +646,12 @@ def get_skill_stats():
 
 
 @app.get("/api/stats/roles", response_model=List[BreakdownItem])
-def get_role_stats():
+def get_role_stats(response: Response):
     """
     Returns breakdown of active SWE postings by role type.
     Operates on the identical deduplicated population as /api/jobs and /api/stats/overview.
     """
+    _cache_stats(response)
     cte = get_target_postings_cte()
     query = f"""
     {cte},
@@ -600,11 +690,12 @@ def get_role_stats():
 
 
 @app.get("/api/stats/workplace", response_model=List[BreakdownItem])
-def get_workplace_stats():
+def get_workplace_stats(response: Response):
     """
     Returns breakdown of active SWE postings by workplace type.
     Operates on the identical deduplicated population as /api/jobs and /api/stats/overview.
     """
+    _cache_stats(response)
     cte = get_target_postings_cte()
     query = f"""
     {cte},
@@ -643,11 +734,12 @@ def get_workplace_stats():
 
 
 @app.get("/api/stats/companies", response_model=List[BreakdownItem])
-def get_company_stats():
+def get_company_stats(response: Response):
     """
     Returns top 10 hiring companies by active SWE postings.
     Operates on the identical deduplicated population as /api/jobs and /api/stats/overview.
     """
+    _cache_stats(response)
     cte = get_target_postings_cte()
     query = f"""
     {cte}
@@ -777,6 +869,50 @@ US_NOT_REQUIRED_REGEX = (
 )
 
 
+# Description matching for synonym searches, as to_tsquery() text over jp.search_words (migration 017). Each entry is
+# the lexeme form of the regex it replaces in `synonyms` below: an alternative is "|", a multi-word alternative is
+# words joined with "&" (search_words keeps word membership, not order, so "software engineer" matches when both
+# words occur in the description; titles and skills still use the exact regex).
+SYNONYM_TSQUERIES: Dict[str, str] = {
+    "swe": "swe | software & engineer | software & engineering | software & developer",
+    "sre": "sre | site & reliability",
+    "ml": "ml | machine & learning",
+    "ai": "ai | artificial & intelligence",
+    "k8s": "k8s | kubernetes",
+    "kubernetes": "k8s | kubernetes",
+    "postgres": "postgres | postgresql",
+    "postgresql": "postgres | postgresql",
+    "js": "js | javascript",
+    "javascript": "js | javascript",
+    "ts": "ts | typescript",
+    "typescript": "ts | typescript",
+    "backend": "backend | back & end",
+    "frontend": "frontend | front & end",
+    "fullstack": "fullstack | full & stack",
+}
+
+_NON_WORD = re.compile(r"[^0-9a-z]+")
+
+
+def description_word_clause(aliases: List[str], pattern: str) -> Tuple[str, List[Any]]:
+    """SQL + params matching a skill word (any of its aliases) in the job description.
+
+    Uses the precomputed jp.search_words tsvector: no HTML stripping and no regex over ~7 KB of text per row at request
+    time. search_words splits text on every non-alphanumeric character, so an alias is split the same way here.
+
+    Plain words (python, kubernetes, rust) are an exact lexeme match: whole-word semantics. Aliases with symbols
+    (c++, c#, .net, node.js) lose those symbols in a tsvector ("c++" -> "c"), so for them the lexeme test is only a
+    cheap pre-filter and the original whole-word regex re-checks the raw description of the few rows that pass it.
+    """
+    words = [_NON_WORD.sub(" ", alias.lower()).strip() for alias in aliases]
+    words = [w for w in words if w]
+    tsquery_sql = " || ".join(["plainto_tsquery('simple', %s)"] * len(words)) or "''::tsquery"
+    lexeme_sql = f"jp.search_words @@ ({tsquery_sql})"
+    if all(re.fullmatch(r"[0-9a-z]+", alias.lower()) for alias in aliases):
+        return lexeme_sql, list(words)
+    return f"({lexeme_sql} AND jp.description ~* %s)", [*words, pattern]
+
+
 def resolve_metro_regex(term: str) -> Optional[str]:
     """Returns regex pattern if term refers to a recognized Canadian metro region."""
     cleaned = term.strip().lower()
@@ -799,17 +935,32 @@ def _posted_within(days: int) -> str:
     return f"(jp.posted_at IS NOT NULL AND jp.posted_at >= NOW() - INTERVAL '{days} days')"
 
 
-# Freshness-weighted, Canada-first buckets (age only ranks, it never hides a job):
-# 1 Canada <=7d, 2 Canada <=30d, 3 Canada early-career <=60d, 4 other Canada,
-# 5 remote, 6 US early-career, 7 the rest.
+_SENIOR_TITLE_REGEX = r"\y(?:senior|sr|staff|principal|lead|director|head|manager|architect|distinguished|vp)\y"
+# Early career = the role type says so, or the experience level derived from the title/description does
+# (jobber_experience_level, migration 016). Senior = derived level "senior", or a seniority word in the title.
+_EARLY_CAREER_RANK_SQL = f"({_EARLY_CAREER_SQL} OR COALESCE(jp.experience_level, '') IN ('internship', 'entry'))"
+_SENIOR_RANK_SQL = f"(COALESCE(jp.experience_level, '') = 'senior' OR jp.title ~* '{_SENIOR_TITLE_REGEX}')"
+
+# Recommended ordering for RoleRadar's audience (students and new grads, Canada first). Lower bucket ranks first;
+# inside a bucket, newest first. Seniority is checked before location, so a Staff Engineer role never outranks an
+# internship however recent or Canadian it is:
+#   1 Canada early-career (internship / co-op / new grad / entry level)
+#   2 early-career elsewhere (US, remote)
+#   3 Canada, not senior (mid / unspecified level), posted within 7 days
+#   4 Canada, not senior, older
+#   5 remote, not senior
+#   6 everything else that is not senior
+#   7 senior / staff / principal / lead / manager roles (Canada first, then the rest)
+#   8 senior, elsewhere
 RECOMMENDED_RANK_SQL = f"""CASE
-        WHEN {_CANADA_LOCATION_SQL} AND {_posted_within(7)} THEN 1
-        WHEN {_CANADA_LOCATION_SQL} AND {_posted_within(30)} THEN 2
-        WHEN {_CANADA_LOCATION_SQL} AND {_EARLY_CAREER_SQL} AND {_posted_within(60)} THEN 3
-        WHEN {_CANADA_LOCATION_SQL} THEN 4
-        WHEN jp.workplace_type = 'remote' OR l.location ~* '\\yremote\\y' THEN 5
-        WHEN {_EARLY_CAREER_SQL} THEN 6
-        ELSE 7
+        WHEN {_EARLY_CAREER_RANK_SQL} AND NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 1
+        WHEN {_EARLY_CAREER_RANK_SQL} AND NOT {_SENIOR_RANK_SQL} THEN 2
+        WHEN NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} AND {_posted_within(7)} THEN 3
+        WHEN NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 4
+        WHEN NOT {_SENIOR_RANK_SQL} AND (jp.workplace_type = 'remote' OR l.location ~* '\\yremote\\y') THEN 5
+        WHEN NOT {_SENIOR_RANK_SQL} THEN 6
+        WHEN {_CANADA_LOCATION_SQL} THEN 7
+        ELSE 8
     END"""
 
 
@@ -939,7 +1090,7 @@ def get_jobs(
     sponsorship: Optional[str] = Query(default="all", description="Sponsorship requirement: all, available, not_required"),
     term: Optional[List[str]] = Query(default=None, description="Academic term season: winter, summer, fall (single, comma-separated, or repeated)"),
     freshness: Optional[str] = Query(default="recent", description="Posted-date window: recent/30d (the default 30-day public window), today, week, 14d, or all (unbounded, internal/debug)"),
-    sort: str = Query(default="recommended", pattern=VALID_SORTS, description="recommended (Canada-first, default), newest, oldest, company, title"),
+    sort: str = Query(default="recommended", pattern=VALID_SORTS, description="recommended (default: early-career first, Canada first, senior roles last), newest, oldest, company, title"),
 ):
     """
     Returns paginated active real SWE jobs matching optional filter criteria.
@@ -965,7 +1116,7 @@ def get_jobs(
     elif cleaned_freshness in FRESHNESS_WINDOW_DAYS:
         freshness_sql = get_week_freshness_sql_predicate(table_alias="jp", freshness_days=FRESHNESS_WINDOW_DAYS[cleaned_freshness])
     elif cleaned_freshness == "all":
-        freshness_sql = None  # unbounded: every source-active job, however old
+        freshness_sql = None  # unbounded by age (still subject to the source-sync freshness rule below)
     else:
         freshness_sql = get_public_visibility_sql_predicate(table_alias="jp")
 
@@ -974,6 +1125,8 @@ def get_jobs(
         f"jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE",
         get_user_facing_geography_sql_predicate(location_alias="l"),
         get_deduplication_sql_predicate(table_alias="jp"),
+        # Every mode, "all" included: a job no successful sync has confirmed for a week is not a live job.
+        get_source_sync_freshness_sql_predicate("jp"),
     ]
     if freshness_sql:
         where_clauses.append(freshness_sql)
@@ -1012,10 +1165,10 @@ def get_jobs(
             synonyms["typescript"] = synonyms["ts"]
             if not is_phrase and token_lower in synonyms:
                 pattern = synonyms[token_lower]
-                where_clauses.append("""(jp.title ~* %s OR c.name ~* %s OR regexp_replace(COALESCE(jp.description,''), '<[^>]*>', ' ', 'g') ~* %s OR EXISTS (
+                where_clauses.append("""(jp.title ~* %s OR c.name ~* %s OR jp.search_words @@ to_tsquery('simple', %s) OR EXISTS (
                     SELECT 1 FROM job_posting_skills jps_s JOIN skills s_s ON jps_s.skill_id = s_s.id
                     WHERE jps_s.job_posting_id = jp.id AND s_s.name ~* %s))""")
-                params.extend([pattern, pattern, pattern, pattern])
+                params.extend([pattern, pattern, SYNONYM_TSQUERIES[token_lower], pattern])
             elif not is_phrase and token_lower in EARLY_CAREER_SEARCH_TOKENS:
                 role_value, title_pattern = EARLY_CAREER_SEARCH_TOKENS[token_lower]
                 where_clauses.append("(jp.role_type = %s OR jp.title ~* %s)")
@@ -1086,11 +1239,12 @@ def get_jobs(
                 aliases = sorted(key for key, value in CANONICAL_SKILL_NAMES.items() if value == canonical)
                 literal = re.escape(aliases[0]) if len(aliases) == 1 else "(?:" + "|".join(re.escape(value) for value in aliases) + ")"
                 pattern = rf"(?<![[:alnum:]_+#]){literal}(?![[:alnum:]_+#])"
-                where_clauses.append("""(jp.title ~* %s OR c.name ~* %s OR l.location ~* %s
-                    OR regexp_replace(COALESCE(jp.description,''), '<[^>]*>', ' ', 'g') ~* %s OR EXISTS (
+                description_sql, description_params = description_word_clause(aliases, pattern)
+                where_clauses.append(f"""(jp.title ~* %s OR c.name ~* %s OR l.location ~* %s
+                    OR {description_sql} OR EXISTS (
                     SELECT 1 FROM job_posting_skills jps_s JOIN skills s_s ON jps_s.skill_id=s_s.id
                     WHERE jps_s.job_posting_id=jp.id AND s_s.name ~* %s))""")
-                params.extend([pattern] * 5)
+                params.extend([pattern, pattern, pattern, *description_params, pattern])
             else:
                 token_clause = """(
                     jp.title ILIKE %s ESCAPE '\\'
@@ -1281,7 +1435,19 @@ def get_jobs(
     WHERE {where_sql};
     """
 
+    # Page first, then decorate. The filter + sort runs over narrow rows (ids and sort keys); only the `limit` rows of
+    # the requested page are joined to skills, instead of joining skills to every match, grouping them all and
+    # throwing everything but one page away. Rows come back in page order (rn).
     data_query = f"""
+    WITH page AS (
+        SELECT jp.id, ROW_NUMBER() OVER (ORDER BY {order_sql}) AS rn
+        FROM job_postings jp
+        JOIN companies c ON jp.company_id = c.id
+        LEFT JOIN locations l ON jp.location_id = l.id
+        WHERE {where_sql}
+        ORDER BY {order_sql}
+        LIMIT %s OFFSET %s
+    )
     SELECT
         jp.job_id,
         jp.title,
@@ -1294,7 +1460,10 @@ def get_jobs(
         jp.source_url,
         jp.posted_at,
         jp.created_at,
-        COALESCE(ARRAY_AGG(DISTINCT s.name ORDER BY s.name) FILTER (WHERE s.name IS NOT NULL), '{{}}') AS skills,
+        ARRAY(
+            SELECT DISTINCT s.name FROM job_posting_skills jps JOIN skills s ON jps.skill_id = s.id
+            WHERE jps.job_posting_id = jp.id AND s.name IS NOT NULL ORDER BY s.name
+        ) AS skills,
         c.logo_url,
         c.logo_status,
         jp.company_apply_url,
@@ -1305,15 +1474,11 @@ def get_jobs(
         jp.term_season,
         jp.term_year,
         jp.experience_level
-    FROM job_postings jp
+    FROM page
+    JOIN job_postings jp ON jp.id = page.id
     JOIN companies c ON jp.company_id = c.id
     LEFT JOIN locations l ON jp.location_id = l.id
-    LEFT JOIN job_posting_skills jps ON jp.id = jps.job_posting_id
-    LEFT JOIN skills s ON jps.skill_id = s.id
-    WHERE {where_sql}
-    GROUP BY jp.id, jp.job_id, jp.title, c.name, c.logo_url, c.logo_status, l.location, l.country, jp.workplace_type, jp.role_type, jp.source_name, jp.source_url, jp.posted_at, jp.created_at, jp.company_apply_url, jp.linkedin_url, jp.simplify_url
-    ORDER BY {order_sql}
-    LIMIT %s OFFSET %s;
+    ORDER BY page.rn;
     """
 
     try:
@@ -1406,7 +1571,7 @@ def get_job_filter_options():
       AND jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE
       AND {geography_predicate}
       AND {get_deduplication_sql_predicate()}
-      AND {get_public_visibility_sql_predicate(table_alias="jp")}
+      AND {get_public_listing_sql_predicate("jp")}
       AND c.name IS NOT NULL AND c.name != ''
     ORDER BY c.name ASC;
     """
@@ -1420,7 +1585,7 @@ def get_job_filter_options():
       AND jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE
       AND {geography_predicate}
       AND {get_deduplication_sql_predicate()}
-      AND {get_public_visibility_sql_predicate(table_alias="jp")}
+      AND {get_public_listing_sql_predicate("jp")}
       AND s.name IS NOT NULL AND s.name != ''
     ORDER BY s.name ASC;
     """
@@ -1432,7 +1597,7 @@ def get_job_filter_options():
       AND jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE
       AND {geography_predicate}
       AND {get_deduplication_sql_predicate()}
-      AND {get_public_visibility_sql_predicate(table_alias="jp")}
+      AND {get_public_listing_sql_predicate("jp")}
       AND jp.workplace_type IS NOT NULL AND jp.workplace_type != ''
     ORDER BY jp.workplace_type ASC;
     """
@@ -1444,7 +1609,7 @@ def get_job_filter_options():
       AND jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE
       AND {geography_predicate}
       AND {get_deduplication_sql_predicate()}
-      AND {get_public_visibility_sql_predicate(table_alias="jp")}
+      AND {get_public_listing_sql_predicate("jp")}
       AND jp.role_type IS NOT NULL AND jp.role_type != ''
     ORDER BY jp.role_type ASC;
     """
