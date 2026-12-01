@@ -11,7 +11,8 @@ The pool is written to be safe behind PgBouncer in *transaction* pooling mode (N
   "idle in transaction" and no session state leaks between requests;
 * nothing relies on session state: no ``SET`` without ``LOCAL``, no server-side prepared statements (psycopg2 never
   creates them), no advisory locks, no LISTEN/NOTIFY, and no startup ``options`` parameter (PgBouncer rejects it);
-* a connection that errored at the socket level, or that the server closed while idle, is discarded, not reused.
+* a connection that errored at the socket level, that sat idle too long, or that belongs to a pool generation
+  that was reconfigured or closed while it was checked out, is closed, never reused.
 
 Settings (environment):
     DATABASE_URL                  preferred; point it at the pooler endpoint in production
@@ -19,7 +20,7 @@ Settings (environment):
     DB_POOL_MAX                   connections per process (default 4; Vercel runs one request per instance)
     DB_POOL_ACQUIRE_TIMEOUT       seconds to wait for a free connection before failing (default 5)
     DB_CONNECT_TIMEOUT            seconds for a new connection to be established (default 5)
-    DB_POOL_PING_AFTER            re-check a connection with SELECT 1 if it sat idle this many seconds (default 60)
+    DB_POOL_MAX_IDLE_SECONDS      an idle connection older than this is closed and replaced, never probed (default 60)
     DB_STATEMENT_TIMEOUT_MS       per-transaction statement timeout, applied with SET LOCAL (default 10000; 0 = off)
 """
 
@@ -71,6 +72,25 @@ def get_db_connection():
     return psycopg2.connect(**_connect_kwargs())
 
 
+class _Generation:
+    """One configuration of the pool: its connection settings, its slot semaphore and its idle connections.
+
+    Reconfiguring (the DSN or pool size changed) or closing the pool retires the current generation and starts a new
+    one. Every checkout remembers the generation it came from and is returned to *that* generation only. A connection
+    checked out before a reconfiguration is therefore closed on return instead of joining a pool that now points at a
+    different database, and its slot is released on the semaphore it was taken from.
+    """
+
+    __slots__ = ("kwargs", "key", "slots", "idle", "retired")
+
+    def __init__(self, kwargs: dict, key: tuple, size: int) -> None:
+        self.kwargs = kwargs
+        self.key = key
+        self.slots = threading.BoundedSemaphore(size)
+        self.idle: List[Tuple[object, float]] = []   # (connection, monotonic time it was returned)
+        self.retired = False
+
+
 class _Pool:
     """A small LIFO pool of idle connections, created lazily, bounded by a semaphore.
 
@@ -78,89 +98,82 @@ class _Pool:
     eagerly at construction), and hands the *same* connection to nested checkouts on one thread. Here: nothing is
     opened until a request needs it (cold starts stay cheap), up to DB_POOL_MAX connections stay open for reuse, and
     callers wait up to DB_POOL_ACQUIRE_TIMEOUT seconds for a free slot rather than failing immediately.
+
+    A connection idle for longer than DB_POOL_MAX_IDLE_SECONDS is closed and replaced by a new connection (bounded by
+    connect_timeout) instead of being probed: a probe on a half-dead socket can block for the TCP timeout while the
+    request holds a pool slot, before any statement_timeout applies.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._idle: List[Tuple[object, float]] = []   # (connection, last time it was returned)
-        self._slots: Optional[threading.BoundedSemaphore] = None
-        self._key: Optional[tuple] = None
-        self._kwargs: dict = {}
+        self._gen: Optional[_Generation] = None
 
-    def _configure(self) -> threading.BoundedSemaphore:
+    def _current(self) -> _Generation:
         kwargs = _connect_kwargs()
-        key = tuple(sorted((k, str(v)) for k, v in kwargs.items())) + (os.getenv("DB_POOL_MAX", ""),)
+        size = max(1, _int_env("DB_POOL_MAX", 4))
+        key = tuple(sorted((k, str(v)) for k, v in kwargs.items())) + (size,)
         with self._lock:
-            if self._slots is None or self._key != key:  # first use, or the connection settings changed
-                self._close_idle_locked()
-                self._slots = threading.BoundedSemaphore(max(1, _int_env("DB_POOL_MAX", 4)))
-                self._key = key
-                self._kwargs = kwargs
-            return self._slots
+            if self._gen is None or self._gen.key != key:  # first use, or the connection settings changed
+                if self._gen is not None:
+                    self._retire_locked(self._gen)
+                self._gen = _Generation(kwargs, key, size)
+            return self._gen
 
-    def _close_idle_locked(self) -> None:
-        for conn, _ in self._idle:
-            try:
-                conn.close()
-            except Exception:  # pragma: no cover - best effort
-                pass
-        self._idle = []
+    @staticmethod
+    def _close_quietly(conn) -> None:
+        try:
+            conn.close()
+        except Exception:  # pragma: no cover - best effort
+            pass
+
+    def _retire_locked(self, gen: _Generation) -> None:
+        gen.retired = True
+        for conn, _ in gen.idle:
+            self._close_quietly(conn)
+        gen.idle = []
 
     def close(self) -> None:
         with self._lock:
-            self._close_idle_locked()
-            self._slots = None
-            self._key = None
+            if self._gen is not None:
+                self._retire_locked(self._gen)
+            self._gen = None
 
-    def _checkout(self):
-        ping_after = _int_env("DB_POOL_PING_AFTER", 60)
+    def _checkout(self, gen: _Generation):
+        max_idle = _int_env("DB_POOL_MAX_IDLE_SECONDS", 60)
         while True:
             with self._lock:
-                if not self._idle:
-                    kwargs = self._kwargs
+                if not gen.idle:
                     break
-                conn, returned_at = self._idle.pop()
-            if conn.closed:
+                conn, returned_at = gen.idle.pop()
+            if conn.closed or time.monotonic() - returned_at > max_idle:
+                # Possibly dropped by the server or a proxy while idle (e.g. a frozen serverless instance):
+                # don't probe it, replace it. psycopg2.connect is bounded by connect_timeout.
+                self._close_quietly(conn)
                 continue
-            if time.monotonic() - returned_at >= ping_after:
-                # Idle for a while (e.g. a frozen serverless instance): the server or a proxy may have dropped it.
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute("SELECT 1")
-                    conn.rollback()
-                except psycopg2.Error:
-                    try:
-                        conn.close()
-                    except Exception:  # pragma: no cover
-                        pass
-                    continue
             return conn
-        return psycopg2.connect(**kwargs)
+        return psycopg2.connect(**gen.kwargs)
 
-    def _checkin(self, conn, discard: bool) -> None:
+    def _checkin(self, gen: _Generation, conn, discard: bool) -> None:
         if not discard and not conn.closed:
             try:
                 conn.rollback()  # end the transaction: required for PgBouncer transaction mode
             except Exception:
                 discard = True
-        if discard or conn.closed:
-            try:
-                conn.close()
-            except Exception:  # pragma: no cover
-                pass
-            return
         with self._lock:
-            self._idle.append((conn, time.monotonic()))
+            if not (discard or conn.closed or gen.retired):
+                gen.idle.append((conn, time.monotonic()))
+                return
+        self._close_quietly(conn)  # broken, or its generation was reconfigured/closed while it was checked out
 
     @contextmanager
     def connection(self):
-        slots = self._configure()
-        if not slots.acquire(timeout=_int_env("DB_POOL_ACQUIRE_TIMEOUT", 5)):
+        gen = self._current()
+        if not gen.slots.acquire(timeout=_int_env("DB_POOL_ACQUIRE_TIMEOUT", 5)):
             raise pg_pool.PoolError("Timed out waiting for a database connection from the pool.")
         conn = None
         discard = False
         try:
-            conn = self._checkout()
+            conn = self._checkout(gen)
             yield conn
         except (psycopg2.OperationalError, psycopg2.InterfaceError):
             discard = True  # broken socket / server gone: never hand this connection out again
@@ -168,9 +181,9 @@ class _Pool:
         finally:
             try:
                 if conn is not None:
-                    self._checkin(conn, discard)
+                    self._checkin(gen, conn, discard)
             finally:
-                slots.release()
+                gen.slots.release()  # the semaphore this checkout was taken from, even if the pool moved on
 
 
 _pool = _Pool()

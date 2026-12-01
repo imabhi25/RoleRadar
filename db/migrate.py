@@ -6,8 +6,10 @@ and tracks applied versions in a schema_migrations table.
 
 import logging
 import os
+import re
 from pathlib import Path
 import sys
+from urllib.parse import urlsplit, urlunsplit
 
 import psycopg2
 
@@ -44,6 +46,55 @@ def get_applied_migrations(conn):
         return {row[0] for row in cur.fetchall()}
 
 
+NO_TRANSACTION_MARKER = "-- migrate:no-transaction"
+STEP_SEPARATOR = "-- migrate:split"
+
+
+def direct_database_url(url):
+    """The direct (session) endpoint for a Neon pooler URL, else None.
+
+    An online migration relies on session state across its steps (SET lock_timeout before each DDL step). Behind
+    PgBouncer in transaction pooling mode (Neon's "-pooler" host) every autocommit statement may run on a different
+    server connection, so that setting would silently not apply. Neon names the direct endpoint by dropping
+    "-pooler" from the host.
+    """
+    if not url:
+        return None
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    label, dot, rest = host.partition(".")
+    if not label.endswith("-pooler"):
+        return None
+    netloc = parts.netloc[: parts.netloc.rindex("@") + 1] if "@" in parts.netloc else ""
+    netloc += label[: -len("-pooler")] + dot + rest
+    if parts.port:
+        netloc += f":{parts.port}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def _apply_without_transaction(conn, version, sql_content):
+    """Apply an online migration: autocommit, one statement group per step (steps are separated by a line holding only STEP_SEPARATOR).
+
+    For DDL that must not run inside a transaction block (CREATE/DROP INDEX CONCURRENTLY, a DO block that COMMITs
+    between backfill batches). Each step is sent separately, because a multi-statement string is itself run as one
+    implicit transaction. The version is recorded only after the last step succeeded, so such a migration must be
+    idempotent: a failed run is retried from the top.
+    """
+    # A separator is a line of its own, so the marker text may still be quoted inside a comment.
+    steps = [step.strip() for step in re.split(rf"^[ \t]*{re.escape(STEP_SEPARATOR)}[ \t]*$", sql_content, flags=re.M)]
+    previous_autocommit = conn.autocommit
+    conn.commit()  # autocommit can only be switched outside a transaction
+    conn.autocommit = True
+    try:
+        with conn.cursor() as cur:
+            for step in steps:
+                if any(line.strip() and not line.strip().startswith("--") for line in step.splitlines()):
+                    cur.execute(step)
+            cur.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (%s, NOW());", (version,))
+    finally:
+        conn.autocommit = previous_autocommit
+
+
 def run_migrations(conn=None, *, defer_versions=()):
     """
     Finds and applies pending migrations from db/migrations/ in order.
@@ -78,6 +129,20 @@ def run_migrations(conn=None, *, defer_versions=()):
 
             logger.info("Applying migration: %s", version)
             sql_content = m_file.read_text(encoding="utf-8")
+
+            if sql_content.lstrip().startswith(NO_TRANSACTION_MARKER):
+                direct_url = direct_database_url(os.getenv("DATABASE_URL")) if owns_conn else None
+                if direct_url:
+                    session_conn = psycopg2.connect(direct_url)
+                    try:
+                        _apply_without_transaction(session_conn, version, sql_content)
+                    finally:
+                        session_conn.close()
+                else:
+                    _apply_without_transaction(conn, version, sql_content)
+                applied_count += 1
+                logger.info("Successfully applied migration %s", version)
+                continue
 
             with conn.cursor() as cur:
                 cur.execute(sql_content)

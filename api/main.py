@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, List, Optional, Union, Tuple
+from typing import Any, Callable, Dict, List, Optional, Union, Tuple
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -298,14 +298,29 @@ def get_public_listing_sql_predicate(table_alias: str = "jp") -> str:
     )
 
 
-def get_deduplication_sql_predicate(table_alias: str = "jp") -> str:
+def _public_age_window(alias: str) -> str:
+    return get_public_visibility_sql_predicate(table_alias=alias)
+
+
+def get_deduplication_sql_predicate(
+    table_alias: str = "jp",
+    window: Optional[Callable[[str], str]] = _public_age_window,
+) -> str:
     """Suppress only matching source identities or exact job URLs, never text similarity.
+
+    The winner of a duplicate group (the highest id) is chosen only among *candidates*: copies that pass the same
+    visibility rules as the row itself, including the requested age `window` (a function of the table alias, e.g. the
+    30-day public window, "today", "week"; None for the unbounded view) and the source-sync freshness rule. Otherwise
+    a newer-id copy that is outside the window (posted 40 days ago, still listed today) would suppress the visible
+    copy (posted yesterday) and then be hidden by the window itself, so neither would be shown.
 
     "No later duplicate by source id OR by URL" is written as two separate NOT EXISTS terms. A single NOT EXISTS with
     an OR between the two keys cannot be hash-joined, so PostgreSQL compared every row with every other row (about
     2.5 million comparisons for 3,700 jobs, and quadratic as the inventory grows). Each equality key on its own is
     a hash anti join. The two forms are logically identical.
     """
+    window_sql = f"\n          AND {window('jp2')}" if window else ""
+
     def later_duplicate(match: str) -> str:
         return f"""NOT EXISTS (
         SELECT 1 FROM job_postings jp2
@@ -314,7 +329,7 @@ def get_deduplication_sql_predicate(table_alias: str = "jp") -> str:
           AND jp2.is_eligible_role = TRUE
           AND {get_user_facing_geography_sql_predicate(location_alias="l2")}
           AND jp2.source_name IN {official_sources_sql()}
-          AND {get_source_sync_freshness_sql_predicate("jp2")}
+          AND {get_source_sync_freshness_sql_predicate("jp2")}{window_sql}
           AND jp2.id > {table_alias}.id
           AND {match}
     )"""
@@ -873,23 +888,46 @@ US_NOT_REQUIRED_REGEX = (
 # the lexeme form of the regex it replaces in `synonyms` below: an alternative is "|", a multi-word alternative is
 # words joined with "&" (search_words keeps word membership, not order, so "software engineer" matches when both
 # words occur in the description; titles and skills still use the exact regex).
-SYNONYM_TSQUERIES: Dict[str, str] = {
-    "swe": "swe | software & engineer | software & engineering | software & developer",
-    "sre": "sre | site & reliability",
-    "ml": "ml | machine & learning",
-    "ai": "ai | artificial & intelligence",
-    "k8s": "k8s | kubernetes",
-    "kubernetes": "k8s | kubernetes",
-    "postgres": "postgres | postgresql",
-    "postgresql": "postgres | postgresql",
-    "js": "js | javascript",
-    "javascript": "js | javascript",
-    "ts": "ts | typescript",
-    "typescript": "ts | typescript",
-    "backend": "backend | back & end",
-    "frontend": "frontend | front & end",
-    "fullstack": "fullstack | full & stack",
+SYNONYM_TSQUERIES: Dict[str, Tuple[str, Optional[str]]] = {
+    # token: (single-word alternatives, multi-word alternatives or None)
+    "swe": ("swe", "software & (engineer | engineering | developer)"),
+    "sre": ("sre", "site & reliability"),
+    "ml": ("ml", "machine & learning"),
+    "ai": ("ai", "artificial & intelligence"),
+    "k8s": ("k8s | kubernetes", None),
+    "kubernetes": ("k8s | kubernetes", None),
+    "postgres": ("postgres | postgresql", None),
+    "postgresql": ("postgres | postgresql", None),
+    "js": ("js | javascript", None),
+    "javascript": ("js | javascript", None),
+    "ts": ("ts | typescript", None),
+    "typescript": ("ts | typescript", None),
+    "backend": ("backend", "back & end"),
+    "frontend": ("frontend", "front & end"),
+    "fullstack": ("fullstack", "full & stack"),
 }
+
+# The description with HTML tags replaced by spaces. Only ever evaluated as a re-check on rows a search_words
+# pre-filter already matched, never across the whole table.
+STRIPPED_DESCRIPTION_SQL = "regexp_replace(COALESCE(jp.description, ''), '<[^>]*>', ' ', 'g')"
+
+
+def synonym_description_clause(token: str, pattern: str) -> Tuple[str, List[Any]]:
+    """SQL + params matching a synonym search (swe, k8s, backend, ...) in the job description.
+
+    Single-word alternatives are an exact lexeme match on search_words. Multi-word alternatives can only be
+    pre-filtered there (search_words knows which words occur, not their order or distance: "back office through year
+    end" contains both "back" and "end"), so those rows are re-checked with the original word-boundary regex against
+    the tag-stripped description.
+    """
+    singles, phrases = SYNONYM_TSQUERIES[token]
+    sql = "jp.search_words @@ to_tsquery('simple', %s)"
+    params: List[Any] = [singles]
+    if phrases:
+        sql = f"({sql} OR (jp.search_words @@ to_tsquery('simple', %s) AND {STRIPPED_DESCRIPTION_SQL} ~* %s))"
+        params += [phrases, pattern]
+    return sql, params
+
 
 _NON_WORD = re.compile(r"[^0-9a-z]+")
 
@@ -902,7 +940,7 @@ def description_word_clause(aliases: List[str], pattern: str) -> Tuple[str, List
 
     Plain words (python, kubernetes, rust) are an exact lexeme match: whole-word semantics. Aliases with symbols
     (c++, c#, .net, node.js) lose those symbols in a tsvector ("c++" -> "c"), so for them the lexeme test is only a
-    cheap pre-filter and the original whole-word regex re-checks the raw description of the few rows that pass it.
+    cheap pre-filter and the original whole-word regex re-checks the tag-stripped description of the rows that pass it.
     """
     words = [_NON_WORD.sub(" ", alias.lower()).strip() for alias in aliases]
     words = [w for w in words if w]
@@ -910,7 +948,8 @@ def description_word_clause(aliases: List[str], pattern: str) -> Tuple[str, List
     lexeme_sql = f"jp.search_words @@ ({tsquery_sql})"
     if all(re.fullmatch(r"[0-9a-z]+", alias.lower()) for alias in aliases):
         return lexeme_sql, list(words)
-    return f"({lexeme_sql} AND jp.description ~* %s)", [*words, pattern]
+    # Re-check against the tag-stripped text, never the raw HTML: <span title="C++">C</span> is not about C++.
+    return f"({lexeme_sql} AND {STRIPPED_DESCRIPTION_SQL} ~* %s)", [*words, pattern]
 
 
 def resolve_metro_regex(term: str) -> Optional[str]:
@@ -936,10 +975,20 @@ def _posted_within(days: int) -> str:
 
 
 _SENIOR_TITLE_REGEX = r"\y(?:senior|sr|staff|principal|lead|director|head|manager|architect|distinguished|vp)\y"
-# Early career = the role type says so, or the experience level derived from the title/description does
-# (jobber_experience_level, migration 016). Senior = derived level "senior", or a seniority word in the title.
-_EARLY_CAREER_RANK_SQL = f"({_EARLY_CAREER_SQL} OR COALESCE(jp.experience_level, '') IN ('internship', 'entry'))"
-_SENIOR_RANK_SQL = f"(COALESCE(jp.experience_level, '') = 'senior' OR jp.title ~* '{_SENIOR_TITLE_REGEX}')"
+# A verified internship / co-op classification (role type from the source, or the experience level derived from the
+# title/description by jobber_experience_level, migration 016) is the strongest signal and wins over any seniority word
+# in the title: "Technical Program Manager Intern" is an internship, not a manager role.
+_INTERNSHIP_RANK_SQL = "(jp.role_type IN ('internship', 'co_op') OR COALESCE(jp.experience_level, '') = 'internship')"
+# Senior = derived level "senior", or a seniority word in the title, unless the posting is a verified internship/co-op.
+_SENIOR_RANK_SQL = (
+    f"(NOT {_INTERNSHIP_RANK_SQL} AND "
+    f"(COALESCE(jp.experience_level, '') = 'senior' OR jp.title ~* '{_SENIOR_TITLE_REGEX}'))"
+)
+# Early career = internship/co-op, or a new-grad / entry-level classification that no seniority signal contradicts.
+_EARLY_CAREER_RANK_SQL = (
+    f"({_INTERNSHIP_RANK_SQL} OR "
+    f"(({_EARLY_CAREER_SQL} OR COALESCE(jp.experience_level, '') = 'entry') AND NOT {_SENIOR_RANK_SQL}))"
+)
 
 # Recommended ordering for RoleRadar's audience (students and new grads, Canada first). Lower bucket ranks first;
 # inside a bucket, newest first. Seniority is checked before location, so a Staff Engineer role never outranks an
@@ -950,17 +999,17 @@ _SENIOR_RANK_SQL = f"(COALESCE(jp.experience_level, '') = 'senior' OR jp.title ~
 #   4 Canada, not senior, older
 #   5 remote, not senior
 #   6 everything else that is not senior
-#   7 senior / staff / principal / lead / manager roles (Canada first, then the rest)
+#   7 senior / staff / principal / lead / manager roles in Canada
 #   8 senior, elsewhere
 RECOMMENDED_RANK_SQL = f"""CASE
-        WHEN {_EARLY_CAREER_RANK_SQL} AND NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 1
-        WHEN {_EARLY_CAREER_RANK_SQL} AND NOT {_SENIOR_RANK_SQL} THEN 2
-        WHEN NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} AND {_posted_within(7)} THEN 3
-        WHEN NOT {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 4
-        WHEN NOT {_SENIOR_RANK_SQL} AND (jp.workplace_type = 'remote' OR l.location ~* '\\yremote\\y') THEN 5
-        WHEN NOT {_SENIOR_RANK_SQL} THEN 6
-        WHEN {_CANADA_LOCATION_SQL} THEN 7
-        ELSE 8
+        WHEN {_EARLY_CAREER_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 1
+        WHEN {_EARLY_CAREER_RANK_SQL} THEN 2
+        WHEN {_SENIOR_RANK_SQL} AND {_CANADA_LOCATION_SQL} THEN 7
+        WHEN {_SENIOR_RANK_SQL} THEN 8
+        WHEN {_CANADA_LOCATION_SQL} AND {_posted_within(7)} THEN 3
+        WHEN {_CANADA_LOCATION_SQL} THEN 4
+        WHEN jp.workplace_type = 'remote' OR l.location ~* '\\yremote\\y' THEN 5
+        ELSE 6
     END"""
 
 
@@ -1111,20 +1160,25 @@ def get_jobs(
                 detail=f"Invalid freshness. Must be one of: {', '.join(sorted(VALID_FRESHNESS_FILTERS))}.",
             )
 
+    # The age window as a function of the table alias: applied to the listed rows AND to the duplicate candidates
+    # (see get_deduplication_sql_predicate), so dedup picks its winner among rows this request can show.
+    window: Optional[Callable[[str], str]]
     if cleaned_freshness == "today":
-        freshness_sql = get_today_freshness_sql_predicate(table_alias="jp")
+        window = lambda alias: get_today_freshness_sql_predicate(table_alias=alias)
     elif cleaned_freshness in FRESHNESS_WINDOW_DAYS:
-        freshness_sql = get_week_freshness_sql_predicate(table_alias="jp", freshness_days=FRESHNESS_WINDOW_DAYS[cleaned_freshness])
+        days = FRESHNESS_WINDOW_DAYS[cleaned_freshness]
+        window = lambda alias: get_week_freshness_sql_predicate(table_alias=alias, freshness_days=days)
     elif cleaned_freshness == "all":
-        freshness_sql = None  # unbounded by age (still subject to the source-sync freshness rule below)
+        window = None  # unbounded by age (still subject to the source-sync freshness rule below)
     else:
-        freshness_sql = get_public_visibility_sql_predicate(table_alias="jp")
+        window = _public_age_window
+    freshness_sql = window("jp") if window else None
 
     where_clauses = [
         "jp.is_active = TRUE",
         f"jp.source_name != 'sample' AND jp.source_name IN {official_sources_sql()} AND jp.is_eligible_role = TRUE",
         get_user_facing_geography_sql_predicate(location_alias="l"),
-        get_deduplication_sql_predicate(table_alias="jp"),
+        get_deduplication_sql_predicate(table_alias="jp", window=window),
         # Every mode, "all" included: a job no successful sync has confirmed for a week is not a live job.
         get_source_sync_freshness_sql_predicate("jp"),
     ]
@@ -1165,10 +1219,11 @@ def get_jobs(
             synonyms["typescript"] = synonyms["ts"]
             if not is_phrase and token_lower in synonyms:
                 pattern = synonyms[token_lower]
-                where_clauses.append("""(jp.title ~* %s OR c.name ~* %s OR jp.search_words @@ to_tsquery('simple', %s) OR EXISTS (
+                description_sql, description_params = synonym_description_clause(token_lower, pattern)
+                where_clauses.append(f"""(jp.title ~* %s OR c.name ~* %s OR {description_sql} OR EXISTS (
                     SELECT 1 FROM job_posting_skills jps_s JOIN skills s_s ON jps_s.skill_id = s_s.id
                     WHERE jps_s.job_posting_id = jp.id AND s_s.name ~* %s))""")
-                params.extend([pattern, pattern, SYNONYM_TSQUERIES[token_lower], pattern])
+                params.extend([pattern, pattern, *description_params, pattern])
             elif not is_phrase and token_lower in EARLY_CAREER_SEARCH_TOKENS:
                 role_value, title_pattern = EARLY_CAREER_SEARCH_TOKENS[token_lower]
                 where_clauses.append("(jp.role_type = %s OR jp.title ~* %s)")

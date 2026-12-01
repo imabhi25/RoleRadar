@@ -260,6 +260,26 @@ def test_a_hidden_stale_duplicate_does_not_suppress_the_live_copy(conn):
         assert _ids(client, name) == (["live"], 1)
 
 
+def test_an_old_higher_id_duplicate_does_not_hide_the_recent_copy(conn):
+    """Regression: the dedup winner is chosen among candidates inside the requested window, not before it."""
+    with _api(conn) as client:
+        before = client.get("/api/stats/overview").json()["total_postings"]
+    name, cid = _company(conn)
+    url = "https://example.com/reposted-" + uuid4().hex[:8]
+    with conn.cursor() as cur:
+        _job(cur, cid, name + "yesterday", source_url=url, days_old=1, seen_days_ago=0)   # lower id
+        _job(cur, cid, name + "old_dup", source_url=url, days_old=40, seen_days_ago=0)    # higher id, outside 30 days
+    with _api(conn) as client:
+        for freshness in (None, "recent", "30d", "week"):
+            params = {"freshness": freshness} if freshness else {}
+            assert _ids(client, name, **params) == (["yesterday"], 1), freshness
+        assert _ids(client, name, q="Software") == (["yesterday"], 1)
+        assert client.get("/api/stats/overview").json()["total_postings"] - before == 1
+        assert client.get(f"/api/companies/{name}").json()["active_jobs_count"] == 1
+        # the unbounded view still shows the group once, as its newest-id copy
+        assert _ids(client, name, freshness="all") == (["old_dup"], 1)
+
+
 # --------------------------------------------------------------------------- Recommended ranking
 
 def test_recommended_puts_canadian_early_career_above_senior_and_staff(conn):
@@ -303,6 +323,25 @@ def test_recommended_puts_canadian_early_career_above_senior_and_staff(conn):
         assert pages == expected
 
 
+def test_a_verified_internship_outranks_senior_words_in_its_title(conn):
+    """Regression: "Technical Program Manager Intern" is an internship (bucket 1), not a manager role (bucket 7)."""
+    name, cid = _company(conn)
+    with conn.cursor() as cur:
+        _job(cur, cid, name + "tpm_intern", title="Technical Program Manager Intern", role="internship", days_old=20)
+        _job(cur, cid, name + "lead_coop", title="Lead Developer Co-op", location="Waterloo, ON", role="co_op", days_old=15)
+        _job(cur, cid, name + "senior_mgr", title="Senior Engineering Manager", role="full_time", days_old=0)
+        _job(cur, cid, name + "ca_mid", title="Software Engineer", role="full_time", days_old=1)
+        _job(cur, cid, name + "newgrad_lead", title="Tech Lead, New Grad", role="new_grad", days_old=0)
+        cur.execute(f"SELECT jp.job_id, {main.RECOMMENDED_RANK_SQL} FROM job_postings jp "
+                    "JOIN locations l ON l.id = jp.location_id WHERE jp.company_id = %s", (cid,))
+        buckets = {job_id[len(name):]: bucket for job_id, bucket in cur.fetchall()}
+    assert buckets == {"tpm_intern": 1, "lead_coop": 1, "ca_mid": 3, "senior_mgr": 7,
+                       # new_grad is not a verified internship: a seniority word still sends it to the senior bucket
+                       "newgrad_lead": 7}
+    with _api(conn) as client:
+        assert _ids(client, name)[0] == ["lead_coop", "tpm_intern", "ca_mid", "newgrad_lead", "senior_mgr"]
+
+
 # --------------------------------------------------------------------------- search over descriptions
 
 def test_skill_search_matches_description_words_via_search_words(conn):
@@ -325,6 +364,23 @@ def test_skill_search_matches_description_words_via_search_words(conn):
         _job(cur, cid, name + "k8s", title="Platform Developer", description="<p>We run Kubernetes clusters</p>")
     with _api(conn) as client:
         assert set(_ids(client, name, q="k8s")[0]) == {"k8s"}
+
+
+def test_phrase_and_symbol_rechecks_ignore_markup_and_distant_words(conn):
+    """Regressions: "back & end" must be a phrase, and C++/C# must not match inside HTML attributes."""
+    name, cid = _company(conn)
+    with conn.cursor() as cur:
+        _job(cur, cid, name + "back_office", title="Analyst", description="<p>Back office support through year end.</p>")
+        _job(cur, cid, name + "back_end", title="Developer", description="<p>Own our back-end services.</p>")
+        _job(cur, cid, name + "backend", title="Developer", description="<p>Backend APIs in Go.</p>")
+        _job(cur, cid, name + "attr_cpp", title="Developer", description='<span title="C++">C</span> and Go')
+        _job(cur, cid, name + "attr_csharp", title="Developer", description='<a data-lang="C#">docs</a> in C')
+        _job(cur, cid, name + "real_cpp", title="Developer", description="<p>Write <b>C++</b> daily</p>")
+        _job(cur, cid, name + "real_csharp", title="Developer", description="<p>.NET and C# services</p>")
+    with _api(conn) as client:
+        assert set(_ids(client, name, q="backend")[0]) == {"back_end", "backend"}
+        assert set(_ids(client, name, q="c++")[0]) == {"real_cpp"}
+        assert set(_ids(client, name, q="c#")[0]) == {"real_csharp"}
 
 
 def test_search_words_is_maintained_by_the_database(conn):
@@ -408,7 +464,7 @@ def _kill(pid):
 
 
 def test_pool_discards_a_connection_the_server_killed(fresh_pool, monkeypatch):
-    monkeypatch.setenv("DB_POOL_PING_AFTER", "3600")   # no pre-ping: the dead socket is only found by using it
+    monkeypatch.setenv("DB_POOL_MAX_IDLE_SECONDS", "3600")   # still "fresh": the dead socket is only found by using it
     pid, _ = _backend_pid()
     _kill(pid)
     with pytest.raises(psycopg2.OperationalError):     # the request that hits the dead socket fails...
@@ -417,12 +473,61 @@ def test_pool_discards_a_connection_the_server_killed(fresh_pool, monkeypatch):
     assert new_pid != pid
 
 
-def test_pool_pings_a_long_idle_connection_before_reuse(fresh_pool, monkeypatch):
-    monkeypatch.setenv("DB_POOL_PING_AFTER", "0")      # treat every idle connection as possibly dead
-    pid, _ = _backend_pid()
-    _kill(pid)
-    new_pid, _ = _backend_pid()                        # the ping finds it dead; the request never sees an error
-    assert new_pid != pid
+class _UnprobeableConnection:
+    """Stands in for an idle connection whose socket would hang: any use of it fails the test."""
+    closed = 0
+
+    def __init__(self):
+        self.close_calls = 0
+
+    def cursor(self, *args, **kwargs):
+        raise AssertionError("an idle connection was probed while holding a pool slot")
+
+    def rollback(self):
+        raise AssertionError("an idle connection was used while holding a pool slot")
+
+    def close(self):
+        self.close_calls += 1
+
+
+def test_pool_replaces_a_long_idle_connection_without_probing_it(fresh_pool, monkeypatch):
+    monkeypatch.setenv("DB_POOL_MAX_IDLE_SECONDS", "60")
+    _backend_pid()                                      # create the current pool generation
+    gen = database._pool._gen
+    stale = _UnprobeableConnection()
+    with database._pool._lock:
+        gen.idle.append((stale, database.time.monotonic() - 3600))   # returned an hour ago
+    pid, timeout = _backend_pid()                       # served from a new connection, no error, no probe
+    assert stale.close_calls == 1
+    assert timeout == "10s"
+    assert all(conn is not stale for conn, _ in gen.idle)
+
+
+def test_pool_new_connections_are_bounded_by_connect_timeout(fresh_pool):
+    assert database._connect_kwargs()["connect_timeout"] == 5
+
+
+def test_a_connection_checked_out_before_reconfiguration_never_joins_the_new_pool(fresh_pool, monkeypatch):
+    with database._pool.connection() as old_conn:
+        old_gen = database._pool._gen
+        monkeypatch.setenv("DB_POOL_MAX", "2")          # settings change while the connection is checked out
+        with database._pool.connection() as new_conn:   # this checkout starts the new generation
+            new_gen = database._pool._gen
+            assert new_gen is not old_gen and old_gen.retired
+            assert new_conn is not old_conn
+    assert old_conn.closed                              # returned to its retired generation: closed, not pooled
+    assert all(conn is not old_conn for conn, _ in new_gen.idle)
+    assert [conn for conn, _ in new_gen.idle] == [new_conn] and not new_conn.closed
+    # each checkout released the slot of the semaphore it was taken from
+    assert old_gen.slots.acquire(blocking=False) and new_gen.slots.acquire(blocking=False)
+
+
+def test_a_connection_checked_out_across_close_pool_is_closed_on_return(fresh_pool):
+    with database._pool.connection() as conn:
+        database.close_pool()                           # shutdown while a request is still running
+    assert conn.closed
+    pid, _ = _backend_pid()                             # the pool still works afterwards, with a new generation
+    assert pid
 
 
 def test_pool_rolls_back_writes_left_by_a_request(fresh_pool):
