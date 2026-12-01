@@ -28,6 +28,8 @@ export interface JobDetailContentProps {
   preview?: JobSummary | null;
   closeButtonRef?: React.Ref<HTMLButtonElement>;
   knownGone?: boolean;
+  preferredCountries?: string[];
+  preferredLocations?: string[];
 }
 
 const EMPTY_ROUTES: ResolvedApplyRoutes = {
@@ -48,6 +50,8 @@ export const JobDetailContent: React.FC<JobDetailContentProps> = ({
   preview,
   closeButtonRef,
   knownGone = false,
+  preferredCountries,
+  preferredLocations,
 }) => {
   // Everything that describes "the job on screen" is tagged with the id it was fetched for. A render for a newly
   // selected id therefore can never pick up the previous job's facts, description or Apply URL, even for one frame,
@@ -128,8 +132,8 @@ export const JobDetailContent: React.FC<JobDetailContentProps> = ({
   const applyRoutes = useMemo(() => (head ? resolveApplyRoutes(head) : EMPTY_ROUTES), [head]);
 
   const { primary: primaryLocation, all: allLocations } = useMemo(
-    () => (head ? summarizeLocations(head) : { primary: "", all: [] as string[] }),
-    [head]
+    () => (head ? summarizeLocations(head, { countries: preferredCountries, locations: preferredLocations }) : { primary: "", all: [] as string[] }),
+    [head, preferredCountries, preferredLocations]
   );
   const facts = useMemo(
     () => {

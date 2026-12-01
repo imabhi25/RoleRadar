@@ -18,7 +18,7 @@ import { checkJobLiveness, knownGoneJobIds } from "../utils/jobLiveness";
 
 const PAGE_SIZE = 20;
 const SORT_OPTIONS = [
-  { value: "recommended", label: "Recommended" },
+  { value: "recommended", label: "Recommended (Canada-first)" },
   { value: "newest", label: "Newest first" },
   { value: "oldest", label: "Oldest first" },
   { value: "company", label: "Company A–Z" },
@@ -477,8 +477,107 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     }
   };
 
+  const preferredCountries =
+    filters.country.length > 0
+      ? filters.country
+      : (!filters.location || filters.location.length === 0) && (!filters.sort || filters.sort === "recommended")
+      ? ["Canada"]
+      : undefined;
+  const preferredLocations =
+    filters.location && filters.location.length > 0 ? filters.location : undefined;
+
+  const expLevels = filters.experience_level ?? [];
+  const isEarlyCareerCanada =
+    filters.country.length === 1 &&
+    filters.country[0] === "Canada" &&
+    (filters.location?.length ?? 0) === 0 &&
+    filters.role_type.length === 0 &&
+    filters.term.length === 0 &&
+    expLevels.length === 2 &&
+    expLevels.includes("internship") &&
+    expLevels.includes("entry");
+  const isAllRoles =
+    filters.country.length === 0 &&
+    (filters.location?.length ?? 0) === 0 &&
+    filters.role_type.length === 0 &&
+    filters.term.length === 0 &&
+    expLevels.length === 0;
+  const activeSortLabel = SORT_OPTIONS.find((o) => o.value === (filters.sort || "recommended"))?.label ?? "Recommended (Canada-first)";
+  const landingScopeText = isEarlyCareerCanada
+    ? (!filters.sort || filters.sort === "recommended"
+      ? "Showing Canadian internships, co-ops & entry-level roles"
+      : `Canadian early-career roles · Sorted by ${activeSortLabel}`)
+    : isAllRoles
+    ? (!filters.sort || filters.sort === "recommended"
+      ? "All roles · Ranked Canada-first by freshness (US & remote included)"
+      : `All roles · Sorted by ${activeSortLabel}`)
+    : filters.location && filters.location.length > 0
+    ? `Filtered to ${filters.location.join(", ")}`
+    : filters.country.length > 0
+    ? `${filters.country.join(", ")} roles · Sorted by ${activeSortLabel}`
+    : `Filtered roles · Sorted by ${activeSortLabel}`;
+
+  const handleSelectEarlyCareerCanada = () => {
+    if (isEarlyCareerCanada) return;
+    onFiltersChange(
+      {
+        ...filters,
+        country: ["Canada"],
+        location: [],
+        role_type: [],
+        experience_level: ["internship", "entry"],
+        term: [],
+      },
+      1,
+      true
+    );
+  };
+
+  const handleSelectAllRoles = () => {
+    if (isAllRoles) return;
+    onFiltersChange(
+      {
+        ...filters,
+        country: [],
+        location: [],
+        role_type: [],
+        experience_level: [],
+        term: [],
+      },
+      1,
+      true
+    );
+  };
+
   return (
     <div className={`job-explorer-container${isSplit ? " split-capable" : ""}${showPane ? " is-split" : ""}`}>
+      <div className="canada-focus-bar" aria-label="Role view and ranking">
+        <div className="canada-focus-copy">
+          <span className="canada-focus-title">Canada-first for students &amp; new grads</span>
+          <span className="canada-focus-detail" data-testid="landing-scope-indicator">
+            {landingScopeText}
+          </span>
+        </div>
+        <div className="role-scope-toggle" role="group" aria-label="Role view">
+          <button
+            type="button"
+            className={`role-scope-btn${isEarlyCareerCanada ? " is-active" : ""}`}
+            aria-pressed={isEarlyCareerCanada}
+            onClick={handleSelectEarlyCareerCanada}
+          >
+            Early-Career Canada
+          </button>
+          <button
+            type="button"
+            className={`role-scope-btn${isAllRoles ? " is-active" : ""}`}
+            aria-pressed={isAllRoles}
+            onClick={handleSelectAllRoles}
+          >
+            All Roles
+          </button>
+        </div>
+      </div>
+
       {/* Filter Panel (Search + Compact Dropdown Toolbar + Active Chips) */}
       <JobFilters
         filterOptions={filterOptions}
@@ -626,7 +725,8 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
                         }
                       }}
                       selected={showPane && job.job_id === selectedJobId}
-                      preferredCountries={filters.country && filters.country.length > 0 ? filters.country : (!filters.sort || filters.sort === "recommended" ? ["Canada"] : undefined)}
+                      preferredCountries={preferredCountries}
+                      preferredLocations={preferredLocations}
                     />
                   ))}
                 </div>
@@ -683,6 +783,8 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
               variant="pane"
               preview={fetchedJobs.find((job) => job.job_id === paneJobId) ?? null}
               knownGone={goneIds.has(paneJobId)}
+              preferredCountries={preferredCountries}
+              preferredLocations={preferredLocations}
               onClose={handleCloseModal}
             />
           </aside>
@@ -804,6 +906,8 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
       <JobDetailModal
         jobId={isSplit || autoSelected ? null : selectedJobId}
         knownGone={Boolean(selectedJobId && goneIds.has(selectedJobId))}
+        preferredCountries={preferredCountries}
+        preferredLocations={preferredLocations}
         onClose={handleCloseModal}
       />
     </div>

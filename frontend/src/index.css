@@ -3330,15 +3330,227 @@ textarea {
 
 .source-status {
   margin: 0 0 12px;
-  padding: 8px 12px;
+  padding: 10px 12px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
+  background-color: var(--bg-card);
   color: var(--text-muted);
   font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .source-status p { margin: 0; }
-.source-status p + p { margin-top: 4px; }
+
+.source-status--warning {
+  border-color: #f59e0b;
+  background-color: #fffbeb;
+  color: #78350f;
+}
+
+.source-status--healthy {
+  border-color: #a7f3d0;
+  background-color: #f0fdf4;
+}
+
+.source-status--neutral {
+  border-color: var(--border-color);
+  background-color: var(--bg-raised);
+}
+
+.source-status-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.source-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+}
+
+.source-status-badge--healthy {
+  color: #065f46;
+  background-color: #d1fae5;
+  border-color: #a7f3d0;
+}
+
+.source-status-badge--warning {
+  color: #92400e;
+  background-color: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.source-status-badge--neutral {
+  color: var(--text-main);
+  background-color: var(--bg-card);
+  border-color: var(--border-color);
+}
+
+.source-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+  background-color: currentColor;
+}
+
+.source-status-timestamp {
+  font-size: var(--text-xs);
+}
+
+.source-status-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+}
+
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-color);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  background-color: var(--bg-card);
+  color: var(--text-main);
+}
+
+.source-pill--healthy {
+  color: #065f46;
+  border-color: #a7f3d0;
+  background-color: #ecfdf5;
+}
+
+.source-pill--degraded,
+.source-pill--stale {
+  color: #92400e;
+  border-color: #fcd34d;
+  background-color: #fef3c7;
+}
+
+.source-pill--unknown {
+  color: var(--text-muted);
+  border-color: var(--border-color);
+  background-color: var(--bg-raised);
+}
+
+[data-theme="dark"] .source-status--warning {
+  border-color: rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .source-status--healthy {
+  border-color: rgba(16, 185, 129, 0.35);
+  background-color: rgba(16, 185, 129, 0.1);
+}
+
+[data-theme="dark"] .source-status-badge--healthy,
+[data-theme="dark"] .source-pill--healthy {
+  color: #6ee7b7;
+  background-color: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme="dark"] .source-status-badge--warning,
+[data-theme="dark"] .source-pill--degraded,
+[data-theme="dark"] .source-pill--stale {
+  color: #fcd34d;
+  background-color: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+/* Canada-first landing bar and Early-Career Canada / All Roles toggle */
+.canada-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.canada-focus-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.canada-focus-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.canada-focus-detail {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.role-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background-color: var(--bg-raised);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+}
+
+.role-scope-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #475569;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.role-scope-btn:hover {
+  color: var(--text-main);
+}
+
+.role-scope-btn.is-active {
+  background-color: var(--bg-card);
+  color: var(--primary);
+  border-color: var(--control-border);
+  box-shadow: var(--shadow-xs);
+}
+
+[data-theme="dark"] .role-scope-btn {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .role-scope-btn:hover {
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .role-scope-btn.is-active {
+  background-color: var(--primary-subtle);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.45);
+}
 .job-detail-scroll:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 
 /* ---- Switching jobs: the pane and its header stay mounted; only the content changes, with a subtle fade ---- */
