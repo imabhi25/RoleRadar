@@ -626,3 +626,68 @@ def test_workday_cooldown_survives_clients_and_expires(company):
         with company.conn.cursor() as cur:
             cur.execute("DELETE FROM ingestion_cooldowns WHERE company_identifier = %s", (company.name,))
         company.conn.commit()
+
+
+def test_lost_commit_ack_on_closed_connection_preserves_terminal_run(company):
+    from psycopg2 import OperationalError
+
+    worker = get_db_connection()
+    proxy = Mock(wraps=worker)
+
+    def lose_ack():
+        worker.commit()
+        worker.close()
+        raise OperationalError("commit acknowledgement lost")
+
+    proxy.commit.side_effect = lose_ack
+    try:
+        with patch.object(company, "conn", proxy):
+            result = company.sync([company.job("new")])
+    finally:
+        if not worker.closed:
+            worker.close()
+    assert result["status"] == "failed" and "acknowledgement lost" in result["error_message"]
+    assert company.active() == {"new"}
+    assert company.runs() == [("success", 1, None)]
+
+
+def test_migration_018_creates_state_and_preserves_existing_observations(conn):
+    from pathlib import Path
+    from psycopg2 import sql
+
+    migration = (Path(__file__).resolve().parents[1] / "db/migrations/018_ingestion_state.sql").read_text()
+    schema = sql.Identifier("migration018_" + uuid4().hex)
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        cur.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+        cur.execute("CREATE TABLE sync_runs (id INTEGER PRIMARY KEY)")
+        cur.execute(migration)
+        cur.execute("INSERT INTO sync_runs VALUES (1)")
+        cur.execute("INSERT INTO ingestion_absences VALUES (1, 'job-id')")
+        cur.execute("INSERT INTO ingestion_cooldowns VALUES ('workday', 'tenant', '2026-12-01T12:00:00Z')")
+        cur.execute(migration)
+        cur.execute("SELECT run_id, source_job_id FROM ingestion_absences")
+        assert cur.fetchall() == [(1, 'job-id')]
+        cur.execute("SELECT source_name, company_identifier, retry_at FROM ingestion_cooldowns")
+        assert cur.fetchall() == [('workday', 'tenant', datetime(2026, 12, 1, 12, tzinfo=timezone.utc))]
+        cur.execute("DELETE FROM sync_runs")
+        cur.execute("SELECT count(*) FROM ingestion_absences")
+        assert cur.fetchone() == (0,)
+
+
+def test_shopify_sync_reconciles_board_changes_while_xml_lags(company):
+    from ingestion.clients.shopify import parse_partner_feed
+
+    company.config["ats"] = "shopify"
+    old_id, new_id = str(uuid4()), str(uuid4())
+    feed = f"<source><job><partnerJobId>{old_id}</partnerJobId><description>Python</description></job></source>"
+    for key, closures in [(old_id, 0), (new_id, 1)]:
+        board = [{"id": key, "title": "Software Engineer", "href": "/careers/developer_" + key, "location": "Toronto, Canada"}]
+        snapshot = parse_partner_feed(company.name, board, feed)
+        result = company.sync(snapshot.jobs, complete=snapshot.fetch_complete, errors=snapshot.parse_error_count,
+                              total=snapshot.total_raw_records)
+        assert result["status"] == "success" and result["jobs_deactivated"] == closures
+    with company.conn.cursor() as cur:
+        cur.execute("SELECT source_job_id, is_active FROM job_postings WHERE company_id="
+                    "(SELECT id FROM companies WHERE name=%s)", (company.name,))
+        assert dict(cur.fetchall()) == {old_id: False, new_id: True}

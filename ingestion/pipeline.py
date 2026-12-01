@@ -23,7 +23,7 @@ from ingestion.compensation import resolve_compensation
 from ingestion.extractor import extract_skills, sanitize_html_description, sanitize_html_to_text
 from ingestion.freshness import DEFAULT_FRESHNESS_DAYS, is_job_fresh
 from ingestion.http_client import HardenedHttpClient, IngestionFetchError, RateLimited
-from ingestion.state import ensure_state
+from psycopg2 import InterfaceError, OperationalError
 from psycopg2.extras import Json
 
 from ingestion.normalizer import (
@@ -423,9 +423,13 @@ def begin_snapshot(cur, source, identifier, started_at):
 
 
 def record_failure(conn, source, identifier, started_at, run_id, error):
-    conn.rollback()
+    try:
+        conn.rollback()
+    except (InterfaceError, OperationalError) as rollback_error:
+        logger.warning("Cannot audit %s/%s on the lost connection: %s", source, identifier, rollback_error)
+        return
     with conn.cursor() as cur:
-        # If the commit succeeded but its acknowledgement was lost, keep that outcome.
+        # The commit may have succeeded before its acknowledgement was lost. Preserve that terminal status.
         cur.execute("""
             INSERT INTO sync_runs (id, source_name, company_identifier, status, started_at, completed_at, error_message)
             VALUES (COALESCE(%s, nextval(pg_get_serial_sequence('sync_runs', 'id'))),
@@ -433,7 +437,6 @@ def record_failure(conn, source, identifier, started_at, run_id, error):
             ON CONFLICT (id) DO NOTHING
         """, (run_id, source, identifier, started_at, str(error)))
         if isinstance(error, RateLimited):
-            ensure_state(cur)
             cur.execute("""
                 INSERT INTO ingestion_cooldowns VALUES (%s, %s, %s)
                 ON CONFLICT (source_name, company_identifier) DO UPDATE
@@ -521,7 +524,6 @@ def sync_company(
     try:
         if ats_type == "workday":
             with db_conn.cursor() as cur:
-                ensure_state(cur)
                 cur.execute("""SELECT retry_at FROM ingestion_cooldowns WHERE source_name = %s
                                AND company_identifier = %s AND retry_at > clock_timestamp()""",
                             (ats_type, identifier))
@@ -548,7 +550,6 @@ def sync_company(
         jobs_deactivated = 0
 
         with db_conn.cursor() as cur:
-            ensure_state(cur)
             sync_run_id = begin_snapshot(cur, ats_type, identifier, started_at)
             company_id, _ = get_or_create_company(
                 cur, company_name, ats_type=ats_type, identifier=identifier

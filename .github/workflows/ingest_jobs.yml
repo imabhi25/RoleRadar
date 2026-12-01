@@ -24,6 +24,8 @@ jobs:
     # A full pass over every target (some boards list thousands of postings) can exceed an hour; the three-hour
     # schedule and the concurrency group above prevent overlapping runs.
     timeout-minutes: 180
+    outputs:
+      breaches: ${{ steps.sync.outputs.breaches }}
 
     steps:
       - name: Check out repository
@@ -53,36 +55,27 @@ jobs:
           PYTHON
 
       - name: Ingest Direct ATS Targets
+        id: sync
         if: ${{ !inputs.probe_workday }}
         env:
+          # Remove when Workday moves to approved egress.
+          KNOWN_DEGRADED_PROVIDERS: workday
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           python -m ingestion.scheduled
 
   alert:
     needs: ingest-jobs
-    if: ${{ always() && !inputs.probe_workday && needs.ingest-jobs.result == 'failure' }}
+    if: ${{ always() && !inputs.probe_workday && (needs.ingest-jobs.result == 'success' || needs.ingest-jobs.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       issues: write
       contents: read
     steps:
-      - name: Open or update the ingestion incident
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const repo = context.repo;
-            const title = 'Production ingestion needs attention';
-            const marker = '<!-- roleradar-ingestion-incident -->';
-            const url = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`;
-            const body = `${marker}\nSee the [latest failed run](${url}) for the employer outcomes, freshness thresholds, or infrastructure failure.`;
-            for await (const page of github.paginate.iterator(github.rest.issues.listForRepo, {
-              ...repo, state: 'open', creator: 'github-actions[bot]', per_page: 100
-            })) {
-              const existing = page.data.find(i => !i.pull_request && i.body?.startsWith(marker));
-              if (existing) {
-                await github.rest.issues.update({...repo, issue_number: existing.number, body});
-                return;
-              }
-            }
-            await github.rest.issues.create({...repo, title, body});
+      - uses: actions/checkout@v4
+      - name: Reconcile ingestion incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_RESULT: ${{ needs.ingest-jobs.result }}
+          ACTIVE_BREACHES: ${{ needs.ingest-jobs.outputs.breaches }}
+        run: python3 ingestion/incident.py

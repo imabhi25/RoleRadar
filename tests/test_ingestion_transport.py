@@ -5,8 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from ingestion.clients.shopify import parse_partner_feed
-from ingestion.http_client import HardenedHttpClient, HostBudget, RateLimited, retry_after_seconds
+from ingestion import scheduled
+from ingestion.clients.shopify import ShopifyClient, parse_partner_feed
+from ingestion.http_client import HardenedHttpClient, HostBudget, IngestionFetchError, RateLimited, retry_after_seconds
 from ingestion.scheduled import assess, scheduled_targets
 
 
@@ -56,19 +57,54 @@ def test_retry_after_http_date_and_html_first_request():
     assert caught.value.until >= now + timedelta(days=1)
 
 
-def test_shopify_feed_must_match_board_before_closing():
-    key = "4931fbca-d2b7-47a8-b87a-287c344153f6"
-    role = {"id": key, "href": "/careers/software-engineer_" + key, "title": "Software Engineer",
-            "locations": ["Canada"], "location": "Toronto"}
-    feed = f"""<source><lastBuildDate>Tue, 01 Dec 2026</lastBuildDate><job>
-        <partnerJobId>{key}</partnerJobId><description><![CDATA[<p>Build APIs</p>]]></description>
-        <listDate>11/30/2026</listDate><alternateLocations><alternateLocation>Canada</alternateLocation>
+BOARD_ID = "4931fbca-d2b7-47a8-b87a-287c344153f6"
+OTHER_ID = "4931fbca-d2b7-47a8-b87a-287c344153f7"
+
+
+def board_role(key):
+    return {"id": key, "href": "/careers/software-engineer_" + key, "title": "Software Engineer",
+            "location": "Toronto", "locations": ["Canada"], "description": "Board summary"}
+
+
+def feed_for(key):
+    return f"""<source><job><partnerJobId>{key}</partnerJobId><description><![CDATA[<p>Build APIs</p>]]></description>
+        <listDate>11/30/2026</listDate><alternateLocations><alternateLocation>Elsewhere</alternateLocation>
         </alternateLocations></job></source>"""
-    result = parse_partner_feed("Shopify", [role], feed)
-    assert result.fetch_complete and result.jobs[0].raw_description == "<p>Build APIs</p>"
-    assert result.jobs[0].source_job_id == key and result.jobs[0].posted_at.day == 30
-    assert not parse_partner_feed("Shopify", [], feed).fetch_complete
-    assert not parse_partner_feed("Shopify", [role], "<source><lastBuildDate/></source>").fetch_complete
+
+
+def test_shopify_board_ahead_of_feed_publishes_both_roles(caplog):
+    result = parse_partner_feed("Shopify", [board_role(BOARD_ID), board_role(OTHER_ID)], feed_for(BOARD_ID))
+    enriched, pending = result.jobs
+    assert result.fetch_complete and result.parse_error_count == 0 and result.total_raw_records == 2
+    assert enriched.posted_at == datetime(2026, 11, 30, tzinfo=timezone.utc)
+    assert enriched.raw_description == "<p>Build APIs</p>"
+    assert enriched.raw_locations == [{"location": "Toronto"}, {"location": "Canada"}]
+    assert pending.source_job_id == OTHER_ID and pending.raw_description == "Board summary"
+    assert pending.posted_at is None and OTHER_ID in caplog.text
+
+
+@pytest.mark.parametrize("board", [[], [board_role(BOARD_ID)]])
+def test_shopify_xml_only_role_does_not_block_closures_or_get_published(board):
+    result = parse_partner_feed("Shopify", board, feed_for(OTHER_ID))
+    assert result.fetch_complete and result.parse_error_count == 0
+    assert [j.source_job_id for j in result] == [r["id"] for r in board]
+    assert result.total_raw_records == len(board)
+
+
+@pytest.mark.parametrize("feed", [SimpleNamespace(text="<broken"), IngestionFetchError("feed offline")])
+def test_shopify_feed_outage_preserves_valid_board(monkeypatch, feed):
+    http = Mock()
+    http.get.side_effect = [SimpleNamespace(text="board"), feed]
+    monkeypatch.setattr("ingestion.clients.shopify.shopify_loader", lambda *_: {"roles": [board_role(BOARD_ID)]})
+    result = ShopifyClient(http).fetch_jobs("Shopify", "shopify")
+    assert result.fetch_complete and result.parse_error_count == 0
+    assert [j.source_job_id for j in result] == [BOARD_ID]
+
+
+def test_shopify_malformed_or_duplicate_board_rows_block_closures():
+    result = parse_partner_feed("Shopify", [board_role(BOARD_ID), {}, board_role(BOARD_ID)], feed_for(BOARD_ID))
+    assert not result.fetch_complete and result.parse_error_count == 2
+    assert result.total_raw_records == 3 and [j.source_job_id for j in result] == [BOARD_ID]
 
 
 def test_schedule_rotates_tenants_and_alerts_on_ratio_or_provider_staleness():
@@ -80,10 +116,41 @@ def test_schedule_rotates_tenants_and_alerts_on_ratio_or_provider_staleness():
     now = datetime.now(timezone.utc)
     targets.append(other)
     times = {(t["ats"], t["identifier"]): now for t in targets}
-    results = [{"status": "failed"}] * 3 + [{"status": "success"}] * 7
+    results = [{"ats": "workday", "status": "failed"}] * 3 + [{"ats": "workday", "status": "success"}] * 7
     assert not assess(targets, results, times, now)[0]  # exactly 30% is allowed
-    results[3] = {"status": "cooldown"}
+    results[3] = {"ats": "workday", "status": "cooldown"}
     assert assess(targets, results, times, now)[0]
-    results = [{"status": "success"}] * 10
-    assert not assess(targets, results, {**times, ("shopify", "shopify"): now - timedelta(days=2)}, now)[0]
+    results = [{"ats": "workday", "status": "success"}] * 10
+    assert set(assess(targets, results, {**times, ("shopify", "shopify"): now - timedelta(days=2)}, now)[0]) == {"provider-stale/shopify"}
     assert any("workday" in msg for msg in assess(targets, results, {}, now)[0])
+
+
+@pytest.mark.parametrize(("ashby_status", "exit_code", "expected_keys"), [
+    ("success", 0, '[]'), ("failed", 1, '["degraded-ratio/ashby"]')
+])
+def test_hosted_schedule_warns_for_workday_without_diluting_new_outages(
+        monkeypatch, tmp_path, capsys, ashby_status, exit_code, expected_keys):
+    targets = [{"ats": "workday", "identifier": f"tenant{i}", "name": f"Workday{i}"} for i in range(12)]
+    for provider in ("ashby", "greenhouse"):
+        targets.append({"ats": provider, "identifier": provider, "name": provider})
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(scheduled, "load_target_companies", lambda: targets)
+    monkeypatch.setattr(scheduled, "last_successes", lambda: {("ashby", "ashby"): now, ("greenhouse", "greenhouse"): now})
+    statuses = {"workday": "cooldown", "greenhouse": "success", "ashby": ashby_status}
+    monkeypatch.setattr(scheduled, "sync_company", lambda t: {"company": t["name"], "status": statuses[t["ats"]]})
+    output = tmp_path / "job-output"
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "1")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("KNOWN_DEGRADED_PROVIDERS", " Workday, ")
+    assert scheduled.main() == exit_code
+    assert "::warning::workday: 4 degraded due, 12 stale" in capsys.readouterr().out
+    assert output.read_text().strip() == "breaches=" + expected_keys
+
+
+def test_only_known_provider_with_no_due_tenant_stays_warning_only():
+    targets = [{"ats": "workday", "identifier": "tenant", "name": "Tenant"}]
+    now = datetime.now(timezone.utc)
+    assert not scheduled_targets(targets, 2)
+    breaches, warnings, stale = assess(targets, [], {}, now, {"workday"})
+    assert breaches == {} and warnings and stale == targets
+    assert "empty-batch" in assess([], [], {}, now, {"workday"})[0]

@@ -3,6 +3,7 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from html import escape
+import json
 import logging
 import os
 
@@ -24,23 +25,36 @@ def last_successes():
         return {(source, identifier): stamp for source, identifier, stamp in cur}
 
 
-def assess(targets, results, successes, now):
-    # Count outright failures, partial snapshots and open circuits among employers due this run.
-    degraded = sum(r["status"] != "success" for r in results)
+def assess(targets, results, successes, now, known_degraded=()):
     cutoff = now - timedelta(hours=36)
-    stale = [t for t in targets if (successes.get((t["ats"], t["identifier"])) or
-                                    datetime.min.replace(tzinfo=timezone.utc)) < cutoff]
-    counts = Counter(t["ats"] for t in targets)
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    stale = [t for t in targets if (successes.get((t["ats"], t["identifier"])) or never) < cutoff]
+    degraded = Counter(r["ats"] for r in results if r["status"] != "success")
     stale_counts = Counter(t["ats"] for t in stale)
-    breaches = []
-    if not results or degraded * 10 > len(results) * 3:
-        breaches.append(f"Degraded employers: {degraded}/{len(results)} due (threshold >30%).")
-    if not targets or len(stale) * 10 > len(targets) * 3:
-        breaches.append(f"Stale employers: {len(stale)}/{len(targets)} configured (threshold >30%).")
-    for provider, total in sorted(counts.items()):
-        if total >= 3 and stale_counts[provider] == total:
-            breaches.append(f"{provider}: all {total} employers lack a successful refresh within 36 hours.")
-    return breaches, stale
+    counts = Counter(t["ats"] for t in targets)
+    warnings = [
+        f"{provider}: {degraded[provider]} degraded due, {stale_counts[provider]} stale configured (known degradation)."
+        for provider in sorted(known_degraded) if degraded[provider] or stale_counts[provider]
+    ]
+
+    # Exclude known providers from both sides of each ratio so they cannot trigger or dilute an incident.
+    breaches = {}
+    if not targets or (not results and any(t["ats"] not in known_degraded for t in targets)):
+        breaches["empty-batch"] = "No configured or due employers."
+    for metric, affected, population in (
+        ("degraded", degraded, results), ("stale", stale_counts, targets)
+    ):
+        eligible = sum(t["ats"] not in known_degraded for t in population)
+        affected_count = sum(n for p, n in affected.items() if p not in known_degraded)
+        if affected_count * 10 > eligible * 3:
+            for provider in sorted(affected.keys() - known_degraded):
+                breaches[f"{metric}-ratio/{provider}"] = (
+                    f"{provider}: {affected[provider]} {metric}; total {affected_count}/{eligible} exceeds 30%."
+                )
+    for provider, total in counts.items():
+        if provider not in known_degraded and stale_counts[provider] == total:
+            breaches[f"provider-stale/{provider}"] = f"{provider}: all {total} employers stale for 36 hours."
+    return breaches, warnings, stale
 
 
 def main():
@@ -53,8 +67,14 @@ def main():
         except Exception as err:
             logging.exception("Could not finish sync for %s", target["name"])
             result = {"company": target["name"], "status": "failed", "error_message": str(err)}
-        results.append(result)
-    breaches, stale = assess(targets, results, last_successes(), datetime.now(timezone.utc))
+        results.append({**result, "ats": target["ats"]})
+    known = {p.strip().lower() for p in os.getenv("KNOWN_DEGRADED_PROVIDERS", "").split(",") if p.strip()}
+    breaches, warnings, stale = assess(targets, results, last_successes(), datetime.now(timezone.utc), known)
+    for warning in warnings:
+        print(f"::warning::{warning}")
+    if output := os.getenv("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as out:
+            print("breaches=" + json.dumps(sorted(breaches)), file=out)
     lines = [f"Employers due: {len(due)}/{len(targets)}. Outcomes: {dict(Counter(r['status'] for r in results))}."]
     for result in results:
         if result["status"] != "success":
@@ -62,7 +82,8 @@ def main():
             lines.append(f"{result['company']} ({result['status']}): {reason[:500]}")
     if stale:
         lines.append("No full success within 36 hours: " + ", ".join(t["name"] for t in stale))
-    lines.extend(breaches)
+    lines.extend(warnings)
+    lines.extend(breaches.values())
     print("\n".join(lines))
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as out:

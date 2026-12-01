@@ -1,5 +1,6 @@
 """Shopify official public posting loader (its generic Ashby board is unavailable)."""
 from datetime import datetime, timezone
+import logging
 import re
 import xml.etree.ElementTree as ET
 
@@ -7,57 +8,74 @@ from ingestion.base import BaseATSClient, FetchResult, RawJobPosting
 from ingestion.clients.careers_html import needs_detail, shopify_loader, source_date
 from ingestion.http_client import IngestionFetchError
 
+logger = logging.getLogger(__name__)
+
 ROOT = "https://www.shopify.com/careers"
 UUID = re.compile(r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
 
 
-def parse_partner_feed(company_name, roles, xml):
-    """Publish only careers-board IDs. Both official inventories must agree before closing jobs."""
+def _enrichment_by_id(xml):
+    if not xml:
+        return {}
     try:
         root = ET.fromstring(xml)
     except ET.ParseError as err:
-        raise IngestionFetchError(f"Shopify careers feed has invalid XML: {err}") from err
-    if root.tag != "source" or root.find("lastBuildDate") is None:
-        raise IngestionFetchError("Shopify careers feed is missing source/lastBuildDate")
+        logger.warning("Ignoring malformed Shopify enrichment feed: %s", err)
+        return {}
+    if root.tag != "source":
+        logger.warning("Ignoring unexpected Shopify enrichment root %r", root.tag)
+        return {}
+    return {(node.findtext("partnerJobId") or "").strip(): node for node in root.findall("job")}
+
+
+def parse_partner_feed(company_name, roles, xml):
+    """Only the board determines listing membership. The partner feed supplies optional details."""
     if not isinstance(roles, list):
         raise IngestionFetchError("Shopify careers board is missing the roles array")
-    board = {}
+    enrichment = _enrichment_by_id(xml)
+    jobs, seen = [], set()
     errors = 0
+    missing = []
     for role in roles:
         key = role.get("id") if isinstance(role, dict) else None
-        if not isinstance(key, str) or not UUID.fullmatch(key) or key in board:
-            errors += 1
-            continue
-        board[key] = role
-    jobs = []
-    seen = set()
-    for node in root.findall("job"):
-        key = (node.findtext("partnerJobId") or "").strip()
-        if key in seen or key not in board:
+        if not isinstance(key, str) or not UUID.fullmatch(key) or key in seen:
             errors += 1
             continue
         seen.add(key)
-        role = board[key]
-        href = role.get("href") or ""
-        title = role.get("title")
-        description = (node.findtext("description") or "").strip()
-        if (not re.fullmatch(r"/careers/[A-Za-z0-9-]*_" + key, href) or not title or not description):
+        href, title = role.get("href"), role.get("title")
+        locations = role.get("locations")
+        if locations is None:
+            locations = []
+        primary = role.get("location") or ""
+        if (not isinstance(href, str) or not re.fullmatch(r"/careers/[A-Za-z0-9-]*_" + key, href)
+                or not isinstance(title, str) or not title.strip()
+                or not isinstance(primary, str) or not isinstance(locations, list)):
             errors += 1
             continue
         url = "https://www.shopify.com" + href
-        labels = [role.get("location"), *(role.get("locations") or []), node.findtext("location")]
-        labels.extend(x.text for x in node.findall("alternateLocations/alternateLocation"))
-        locations = [{"location": label} for label in dict.fromkeys(x.strip() for x in labels if isinstance(x, str) and x.strip())]
+        labels = dict.fromkeys(x.strip() for x in [primary, *locations] if isinstance(x, str) and x.strip())
+        raw_locations = [{"location": label} for label in labels]
         if re.match(r"^US .+ Internships\b", title):
-            locations.insert(0, {"location": "United States", "country": "United States"})
+            raw_locations.insert(0, {"location": "United States", "country": "United States"})
+
+        node = enrichment.get(key)
+        description = date_text = ""
+        if node is not None:
+            description = (node.findtext("description") or "").strip()
+            date_text = (node.findtext("listDate") or "").strip()
         try:
-            date = datetime.strptime((node.findtext("listDate") or "").strip(), "%m/%d/%Y").replace(tzinfo=timezone.utc)
+            date = datetime.strptime(date_text, "%m/%d/%Y").replace(tzinfo=timezone.utc)
         except ValueError:
             date = None
-        jobs.append(RawJobPosting("shopify", key, company_name, title, role.get("location") or "", url,
-                                  date, description, raw_workplace_type=(node.findtext("workplaceTypes") or "").strip(),
-                                  company_apply_url=url, raw_locations=locations))
-    errors += len(board.keys() - seen)
+        if not description or date is None:
+            missing.append(key)
+        if not description and isinstance(role.get("description"), str):
+            description = role["description"]
+        jobs.append(RawJobPosting("shopify", key, company_name, title, primary, url, date,
+                                  description, company_apply_url=url,
+                                  raw_locations=raw_locations))
+    if missing:
+        logger.warning("Shopify missing enrichment for %d board role(s), including %s", len(missing), missing[0])
     return FetchResult(jobs, errors, errors == 0, len(roles))
 
 
@@ -67,7 +85,12 @@ class ShopifyClient(BaseATSClient):
             raise ValueError("Invalid Shopify identifier")
         loader = shopify_loader(self.http_client.get(ROOT).text, "($locale)/careers")
         if "roles" in loader:
-            return parse_partner_feed(company_name, loader["roles"], self.http_client.get(ROOT + "/feed.xml").text)
+            try:
+                xml = self.http_client.get(ROOT + "/feed.xml").text
+            except IngestionFetchError as err:
+                logger.warning("Shopify enrichment feed unavailable: %s", err)
+                xml = None
+            return parse_partner_feed(company_name, loader["roles"], xml)
         rows = loader.get("jobPostingsWithJobs")
         locations = loader.get("atsLocations")
         if not isinstance(rows, list) or not isinstance(locations, list):
