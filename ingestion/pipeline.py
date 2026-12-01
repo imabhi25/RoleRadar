@@ -22,7 +22,8 @@ from ingestion.clients import get_ats_client
 from ingestion.compensation import resolve_compensation
 from ingestion.extractor import extract_skills, sanitize_html_description, sanitize_html_to_text
 from ingestion.freshness import DEFAULT_FRESHNESS_DAYS, is_job_fresh
-from ingestion.http_client import HardenedHttpClient, IngestionFetchError
+from ingestion.http_client import HardenedHttpClient, IngestionFetchError, RateLimited
+from ingestion.state import ensure_state
 from psycopg2.extras import Json
 
 from ingestion.normalizer import (
@@ -72,7 +73,7 @@ def normalize_source_job_id(value: Any) -> str:
 DROP_GUARD_MIN_DEACTIVATIONS = 3     # a drop must remove at least this many active jobs ...
 DROP_GUARD_RATIO = 0.5               # ... and at least this fraction of the currently active jobs
 DROP_GUARD_CONFIRMATIONS = 2         # earlier consistent observations needed before a suspicious drop is applied
-DROP_GUARD_MAX_AGE_HOURS = 24        # ... and those observations must be this recent (runs are 6-hourly)
+DROP_GUARD_MAX_AGE_HOURS = 24        # ignore older absence evidence after an outage
 
 # Record persistence failures: a few bad rows are a partial success, but if every attempted record
 # fails, or at least 80% of >= 5 attempted records fail, the ingester itself is broken.
@@ -106,20 +107,11 @@ def evaluate_tombstone_guard(
     cur,
     company_id: int,
     source_name: str,
-    sync_run_id: Optional[int],
+    sync_run_id: int,
     started_at: datetime,
     listed_ids: List[str],
-    total_listed: int,
-) -> Optional[str]:
-    """
-    Returns a human-readable reason when tombstoning must be suppressed despite an otherwise
-    trustworthy complete snapshot, or None when deactivation is safe.
-
-    Suppressed (see is_suspicious_drop): an empty complete snapshot, or a drop of >= 3 jobs and >= 50%
-    of the active ones, unless the previous DROP_GUARD_CONFIRMATIONS runs already saw the same reduced
-    count. Only runs that are completed, within DROP_GUARD_MAX_AGE_HOURS, have status success/partial_success
-    and (crucially) had a TRUSTWORTHY source snapshot may confirm; failed or incomplete runs never do.
-    """
+) -> Tuple[List[str], Optional[str]]:
+    """Protect each missing ID until two recent trustworthy runs also recorded its absence."""
     cur.execute(
         """SELECT COUNT(*),
                   COUNT(*) FILTER (WHERE last_seen_at < %s AND NOT (source_job_id = ANY(%s)))
@@ -128,41 +120,45 @@ def evaluate_tombstone_guard(
         (started_at, listed_ids, source_name, company_id),
     )
     row = cur.fetchone()
-    previous_active, would_deactivate = (
-        (row[0], row[1]) if row and all(isinstance(v, int) for v in row[:2]) else (0, 0)
-    )
+    previous_active, would_deactivate = row
     if would_deactivate == 0:
-        return None
+        return [], None
 
-    zero_result = len(listed_ids) == 0
-    if not is_suspicious_drop(previous_active, would_deactivate, len(listed_ids)):
-        return None
-
-    cur.execute(
-        """SELECT jobs_fetched FROM sync_runs
-           WHERE source_name = %s AND company_identifier = (
-                 SELECT company_identifier FROM sync_runs WHERE id = %s)
-             AND id <> %s AND status IN ('success', 'partial_success')
-             AND snapshot_trustworthy = TRUE
-             AND completed_at IS NOT NULL AND completed_at >= %s
-           ORDER BY started_at DESC, id DESC LIMIT %s""",
-        (source_name, sync_run_id, sync_run_id, started_at - timedelta(hours=DROP_GUARD_MAX_AGE_HOURS),
-         DROP_GUARD_CONFIRMATIONS),
-    )
-    prior = [r[0] for r in cur.fetchall() if isinstance(r[0], int)]
-    tolerance = 0 if total_listed == 0 else max(1, int(total_listed * 0.1))
-    persistent = len(prior) >= DROP_GUARD_CONFIRMATIONS and all(abs(p - total_listed) <= tolerance for p in prior)
-    if persistent:
-        logger.warning(
-            "Confirmed persistent reduction for company %s: %d consecutive runs listed ~%d jobs; applying tombstoning.",
-            company_id, DROP_GUARD_CONFIRMATIONS + 1, total_listed,
+    suspicious = is_suspicious_drop(previous_active, would_deactivate, len(listed_ids))
+    if not suspicious:
+        return [], None
+    # Record the actual missing IDs, scoped to this trustworthy mass-drop snapshot.
+    # A trustworthy sighting produces no absence row, resetting that ID's streak.
+    cur.execute("""
+        WITH recent AS (
+            SELECT id FROM sync_runs
+            WHERE source_name = %s AND company_identifier =
+                (SELECT company_identifier FROM sync_runs WHERE id = %s)
+              AND snapshot_trustworthy AND status IN ('success', 'partial_success')
+              AND completed_at >= %s
+            ORDER BY started_at DESC, id DESC LIMIT %s
+        ), candidates AS (
+            SELECT jp.source_job_id,
+                (SELECT count(*) FROM recent r JOIN ingestion_absences a ON a.run_id = r.id
+                 WHERE a.source_job_id = jp.source_job_id) AS confirmations
+            FROM job_postings jp WHERE jp.company_id = %s AND jp.source_name = %s
+              AND jp.is_active AND jp.last_seen_at < %s AND NOT (jp.source_job_id = ANY(%s))
+        ), observed AS (
+            INSERT INTO ingestion_absences (run_id, source_job_id)
+            SELECT %s, source_job_id FROM candidates
+            RETURNING source_job_id
         )
-        return None
-    kind = "a complete but EMPTY snapshot" if zero_result else "a large drop"
-    return (
-        f"Tombstoning suppressed: {kind} would deactivate {would_deactivate} of {previous_active} active jobs; "
-        f"it will only be applied after {DROP_GUARD_CONFIRMATIONS} further consecutive runs confirm the same listing."
-    )
+        SELECT o.source_job_id FROM observed o JOIN candidates c USING(source_job_id)
+        WHERE c.confirmations < %s
+    """, (source_name, sync_run_id, started_at - timedelta(hours=DROP_GUARD_MAX_AGE_HOURS),
+          DROP_GUARD_CONFIRMATIONS, company_id, source_name, started_at, listed_ids,
+          sync_run_id, DROP_GUARD_CONFIRMATIONS))
+    protected = [row[0] for row in cur.fetchall()]
+    if not protected:
+        return [], None
+    kind = "a complete but EMPTY snapshot" if not listed_ids else "a large drop"
+    return protected, (f"Tombstoning suppressed for {len(protected)} requisition(s) after {kind}: "
+                       "awaiting three trustworthy observations of each absence.")
 
 
 def is_swe_posting(raw_job) -> bool:
@@ -411,6 +407,41 @@ def sync_posting_skills(cur, job_posting_id: int, skill_ids: Set[int]) -> Tuple[
     return added_count, removed_count
 
 
+def begin_snapshot(cur, source, identifier, started_at):
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))", (source, identifier))
+    cur.execute("""
+        INSERT INTO sync_runs (source_name, company_identifier, status, started_at)
+        SELECT %s, %s, 'running', %s WHERE NOT EXISTS (
+            SELECT 1 FROM sync_runs WHERE source_name = %s AND company_identifier = %s
+              AND status IN ('success', 'partial_success') AND started_at > %s)
+        RETURNING id
+    """, (source, identifier, started_at, source, identifier, started_at))
+    row = cur.fetchone()
+    if row is None:
+        raise IngestionFetchError("Snapshot superseded by a newer completed sync")
+    return row[0]
+
+
+def record_failure(conn, source, identifier, started_at, run_id, error):
+    conn.rollback()
+    with conn.cursor() as cur:
+        # If the commit succeeded but its acknowledgement was lost, keep that outcome.
+        cur.execute("""
+            INSERT INTO sync_runs (id, source_name, company_identifier, status, started_at, completed_at, error_message)
+            VALUES (COALESCE(%s, nextval(pg_get_serial_sequence('sync_runs', 'id'))),
+                    %s, %s, 'failed', %s, clock_timestamp(), %s)
+            ON CONFLICT (id) DO NOTHING
+        """, (run_id, source, identifier, started_at, str(error)))
+        if isinstance(error, RateLimited):
+            ensure_state(cur)
+            cur.execute("""
+                INSERT INTO ingestion_cooldowns VALUES (%s, %s, %s)
+                ON CONFLICT (source_name, company_identifier) DO UPDATE
+                SET retry_at = GREATEST(ingestion_cooldowns.retry_at, EXCLUDED.retry_at)
+            """, (source, identifier, error.until))
+    conn.commit()
+
+
 def sync_company(
     company_config: Dict[str, Any],
     db_conn=None,
@@ -488,20 +519,18 @@ def sync_company(
 
     sync_run_id = None
     try:
-        # Step A: Register sync run record
-        with db_conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO sync_runs (source_name, company_identifier, status, started_at)
-                VALUES (%s, %s, 'running', %s)
-                RETURNING id;
-                """,
-                (ats_type, identifier, started_at),
-            )
-            sync_run_id = cur.fetchone()[0]
-        db_conn.commit()
+        if ats_type == "workday":
+            with db_conn.cursor() as cur:
+                ensure_state(cur)
+                cur.execute("""SELECT retry_at FROM ingestion_cooldowns WHERE source_name = %s
+                               AND company_identifier = %s AND retry_at > clock_timestamp()""",
+                            (ats_type, identifier))
+                cooldown = cur.fetchone()
+            db_conn.commit()
+            if cooldown:
+                return {"company": company_name, "ats": ats_type, "status": "cooldown",
+                        "error_message": f"HTTP 429 cooldown until {cooldown[0].isoformat()}"}
 
-        # Step B: Fetch ATS postings
         fetch_result = client.fetch_jobs(company_name, identifier)
 
         # Step C: Filter for SWE roles
@@ -519,6 +548,8 @@ def sync_company(
         jobs_deactivated = 0
 
         with db_conn.cursor() as cur:
+            ensure_state(cur)
+            sync_run_id = begin_snapshot(cur, ats_type, identifier, started_at)
             company_id, _ = get_or_create_company(
                 cur, company_name, ats_type=ats_type, identifier=identifier
             )
@@ -626,14 +657,15 @@ def sync_company(
             )
             suppression_reason: Optional[str] = None
             systemic_failure = record_failure_is_systemic(len(swe_jobs), len(record_errors))
+            protected_ids = []
             if systemic_failure:
                 suppression_reason = (
                     f"Tombstoning suppressed: {len(record_errors)} of {len(swe_jobs)} records failed to persist "
                     f"(systematic failure); first error: {record_errors[0]}"
                 )
             elif snapshot_trustworthy:
-                suppression_reason = evaluate_tombstone_guard(
-                    cur, company_id, ats_type, sync_run_id, started_at, listed_ids, fetch_result.total_raw_records
+                protected_ids, suppression_reason = evaluate_tombstone_guard(
+                    cur, company_id, ats_type, sync_run_id, started_at, listed_ids
                 )
             else:
                 suppression_reason = (
@@ -642,7 +674,7 @@ def sync_company(
                     f"listed={len(fetch_result.jobs)}/{fetch_result.total_raw_records})."
                 )
 
-            if suppression_reason is None:
+            if snapshot_trustworthy and not systemic_failure:
                 cur.execute(
                     """
                     UPDATE job_postings
@@ -655,14 +687,13 @@ def sync_company(
                       AND is_active = TRUE
                     RETURNING id;
                     """,
-                    (ats_type, company_id, started_at, listed_ids),
+                    (ats_type, company_id, started_at, listed_ids + protected_ids),
                 )
                 jobs_deactivated = len(cur.fetchall())
                 final_status = "success"
-            else:
+            if suppression_reason:
                 logger.warning("%s: %s", company_name, suppression_reason)
                 warnings.append(suppression_reason)
-                jobs_deactivated = 0
                 # Valid rows were still upserted: that is partial success, unless nothing useful arrived.
                 final_status = "partial_success" if (fetch_result.jobs or snapshot_trustworthy) else "failed"
                 if systemic_failure:
@@ -676,9 +707,6 @@ def sync_company(
                 warnings.append(f"{fetch_result.parse_error_count} malformed source record(s) skipped while parsing.")
             error_msg = " | ".join(warnings) if warnings else None
 
-        # Commit posting transactions
-        db_conn.commit()
-
         # Step G: Update sync_runs metrics
         with db_conn.cursor() as cur:
             cur.execute(
@@ -689,7 +717,7 @@ def sync_company(
                     jobs_upserted = %s,
                     jobs_deactivated = %s,
                     snapshot_trustworthy = %s,
-                    completed_at = NOW(),
+                    completed_at = clock_timestamp(),
                     error_message = %s
                 WHERE id = %s;
                 """,
@@ -722,27 +750,7 @@ def sync_company(
 
     except Exception as err:
         logger.error("Sync failed for %s (%s): %s", company_name, identifier, err, exc_info=True)
-        try:
-            db_conn.rollback()
-        except Exception:
-            pass
-
-        if sync_run_id:
-            try:
-                with db_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE sync_runs
-                        SET status = 'failed',
-                            error_message = %s,
-                            completed_at = NOW()
-                        WHERE id = %s;
-                        """,
-                        (str(err), sync_run_id),
-                    )
-                db_conn.commit()
-            except Exception as update_err:
-                logger.error("Failed to update sync_runs failure state for run %s: %s", sync_run_id, update_err)
+        record_failure(db_conn, ats_type, identifier, started_at, sync_run_id, err)
 
         return {
             "company": company_name,
@@ -787,20 +795,6 @@ def sync_broad_source(
 
     sync_run_id = None
     try:
-        if not dry_run:
-            # Step A: Register sync run record
-            with db_conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO sync_runs (source_name, company_identifier, status, started_at)
-                    VALUES (%s, %s, 'running', %s)
-                    RETURNING id;
-                    """,
-                    (source_name, "all", started_at),
-                )
-                sync_run_id = cur.fetchone()[0]
-            db_conn.commit()
-
         client = get_ats_client(source_name, http_client=http_client)
         fetch_kwargs: Dict[str, Any] = {}
         if max_pages is not None:
@@ -883,6 +877,7 @@ def sync_broad_source(
         # Step B: Database persistence across hiring companies
         jobs_upserted = 0
         with db_conn.cursor() as cur:
+            sync_run_id = begin_snapshot(cur, source_name, "all", started_at)
             for raw_job in swe_jobs:
                 company_id, _ = get_or_create_company(cur, raw_job.company_name)
                 job_locations = normalize_job_locations(raw_job.raw_location, raw_job.raw_locations)
@@ -943,8 +938,6 @@ def sync_broad_source(
                 # Sync skills
                 sync_posting_skills(cur, posting_id, skill_ids)
 
-        db_conn.commit()
-
         # A partial aggregator result is a degraded run even though safe upserts succeeded.
         final_status = "success" if fetch_result.fetch_complete and fetch_result.parse_error_count == 0 else "failed"
         error_msg = None if final_status == "success" else "Incomplete aggregator response; no jobs deactivated."
@@ -957,7 +950,7 @@ def sync_broad_source(
                     jobs_fetched = %s,
                     jobs_upserted = %s,
                     jobs_deactivated = 0,
-                    completed_at = NOW(),
+                    completed_at = clock_timestamp(),
                     error_message = %s
                 WHERE id = %s;
                 """,
@@ -986,27 +979,8 @@ def sync_broad_source(
 
     except Exception as err:
         logger.error("Sync failed for broad source %s: %s", source_name, err, exc_info=True)
-        try:
-            db_conn.rollback()
-        except Exception:
-            pass
-
-        if sync_run_id:
-            try:
-                with db_conn.cursor() as cur:
-                    cur.execute(
-                        """
-                        UPDATE sync_runs
-                        SET status = 'failed',
-                            error_message = %s,
-                            completed_at = NOW()
-                        WHERE id = %s;
-                        """,
-                        (str(err), sync_run_id),
-                    )
-                db_conn.commit()
-            except Exception as update_err:
-                logger.error("Failed to update sync_runs failure state for run %s: %s", sync_run_id, update_err)
+        if not dry_run:
+            record_failure(db_conn, source_name, "all", started_at, sync_run_id, err)
 
         return {
             "company": f"{source_name.title()} Feed",

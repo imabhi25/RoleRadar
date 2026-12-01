@@ -565,3 +565,64 @@ def test_history_from_before_migration_010_never_confirms(company):
     with company.conn.cursor() as cur:                                   # rows written before the column existed default to FALSE
         cur.execute("UPDATE sync_runs SET snapshot_trustworthy = FALSE WHERE company_identifier=%s", (company.name,))
     assert company.sync(survivors)["jobs_deactivated"] == 0
+
+
+def test_rotating_equal_sized_snapshots_confirm_only_shared_absences(company):
+    keys = list("abcdefgh")
+    company.sync([company.job(k) for k in keys])
+    for present in ("abcd", "abce"):
+        assert company.sync([company.job(k) for k in present])["jobs_deactivated"] == 0
+    result = company.sync([company.job(k) for k in "abcf"])
+    # Only g and h were absent from all three. Both d and e reappeared within the window.
+    assert result["status"] == "partial_success" and result["jobs_deactivated"] == 2
+    assert company.active() == set("abcdef")
+
+
+def test_disconnected_worker_rolls_back_postings_and_audit_then_retries(company):
+    from psycopg2.extensions import cursor
+
+    class WorkerDied(BaseException):
+        pass
+
+    class CrashAtCompletion(cursor):
+        def execute(self, sql, params=None):
+            if sql.lstrip().startswith("UPDATE sync_runs"):
+                self.connection.close()  # PostgreSQL discards the entire uncommitted transaction
+                raise WorkerDied()
+            return super().execute(sql, params)
+
+    company.sync([company.job("existing")])
+    worker = get_db_connection()
+    worker.cursor_factory = CrashAtCompletion
+    observer = company.conn
+    with patch.object(company, "conn", worker), pytest.raises(WorkerDied):
+        company.sync([company.job("new")])
+    assert observer is company.conn and company.active() == {"existing"}
+    assert [row[0] for row in company.runs()] == ["success"]
+    for _ in range(2):
+        assert company.sync([company.job("new")])["status"] == "success"
+    assert company.active() == {"new"}
+    assert [row[0] for row in company.runs()] == ["success"] * 3
+
+
+def test_workday_cooldown_survives_clients_and_expires(company):
+    from ingestion.http_client import RateLimited
+    company.config["ats"] = "workday"
+    until = datetime.now(timezone.utc) + timedelta(hours=12)
+    with patch("ingestion.pipeline.get_ats_client") as factory:
+        adapter = factory.return_value
+        adapter.fetch_jobs.side_effect = RateLimited("workday.test", "text/html", until)
+        assert sync_company(company.config, db_conn=company.conn)["status"] == "failed"
+        assert sync_company(company.config, db_conn=company.conn)["status"] == "cooldown"
+        assert adapter.fetch_jobs.call_count == 1
+        assert "HTTP 429" in company.runs()[-1][2]
+        with company.conn.cursor() as cur:
+            cur.execute("UPDATE ingestion_cooldowns SET retry_at = NOW() WHERE company_identifier = %s",
+                        (company.name,))
+        adapter.fetch_jobs.side_effect = None
+        adapter.fetch_jobs.return_value = FetchResult([], 0, True, 0)
+        assert sync_company(company.config, db_conn=company.conn)["status"] == "success"
+        assert adapter.fetch_jobs.call_count == 2
+        with company.conn.cursor() as cur:
+            cur.execute("DELETE FROM ingestion_cooldowns WHERE company_identifier = %s", (company.name,))
+        company.conn.commit()

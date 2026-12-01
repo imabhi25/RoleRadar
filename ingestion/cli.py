@@ -341,8 +341,9 @@ def main(argv: List[str] = None) -> int:
         try:
             res = sync_company(target, dry_run=args.dry_run)
             results.append(res)
-            if res.get("status") == "failed":
+            if res.get("status") in ("failed", "cooldown"):
                 has_failures = True
+                print(f"{target['name']}: {res.get('error_message')}", file=sys.stderr)
         except Exception as err:
             logger.error("Unexpected failure executing sync for %s: %s", target.get("name"), err)
             results.append({
@@ -360,8 +361,8 @@ def main(argv: List[str] = None) -> int:
     print_summary_table(results, dry_run=args.dry_run)
 
     if has_failures:
-        failed = [r.get("company") for r in results if r.get("status") == "failed"]
-        print(f"Note: {len(failed)} company sync(s) failed outright: {', '.join(map(str, failed))}", file=sys.stderr)
+        failed = [r.get("company") for r in results if r.get("status") in ("failed", "cooldown")]
+        print(f"Note: {len(failed)} company sync(s) failed or cooling down: {', '.join(map(str, failed))}", file=sys.stderr)
         return 1
 
     return 0
