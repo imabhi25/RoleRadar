@@ -408,7 +408,7 @@ export function App() {
           <>
             {/* Jobs stay mounted (hidden) while another page is open so search, scroll and the open job survive. */}
             <div className="tab-panel-jobs" hidden={activeView !== "jobs"} style={{ display: activeView === "jobs" ? "block" : "none" }}>
-              <h1 className="visually-hidden">RoleRadar: software engineering jobs from company career pages</h1>
+              <h1 className="visually-hidden">RoleRadar: Canada-first software engineering jobs for students &amp; new grads</h1>
               <JobExplorer
                 active={activeView === "jobs"}
                 searchSlot={isWide ? navSearchSlot : null}

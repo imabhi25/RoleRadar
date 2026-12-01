@@ -43,6 +43,12 @@ const DATE_OPTIONS: { label: string; value: SelectedFilters["freshness"] }[] = [
   { label: "Last 7 days", value: "week" }, { label: "Last 14 days", value: "14d" },
 ];
 const EXPERIENCE_OPTIONS = [{ label: "Entry Level / New Grad", value: "entry" }, { label: "Mid Level", value: "mid" }, { label: "Senior / Staff / Lead", value: "senior" }];
+const EXPERIENCE_LABELS: Record<string, string> = {
+  internship: "Internship / Co-op",
+  entry: "Entry Level / New Grad",
+  mid: "Mid Level",
+  senior: "Senior / Staff / Lead",
+};
 
 /** Real selects let each browser/OS provide its own menu, keyboard behavior, and system colors. */
 // With a mouse on a wide screen, a native <select> opens its list over the control (macOS puts the selected row
@@ -246,11 +252,12 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
     if (selectedFilters.experience_level && selectedFilters.experience_level.length > 0) {
       selectedFilters.experience_level.forEach((exp) => {
         const opt = EXPERIENCE_OPTIONS.find((o) => o.value === exp);
+        const label = EXPERIENCE_LABELS[exp] ?? opt?.label ?? exp;
         chips.push({
           id: `exp-${exp}`,
-          label: `Experience: ${opt?.label ?? exp}`,
+          label: `Experience: ${label}`,
           onRemove: () => handleExperienceToggle(exp),
-          ariaLabel: `Remove experience ${opt?.label ?? exp} filter`,
+          ariaLabel: `Remove experience ${label} filter`,
         });
       });
     }

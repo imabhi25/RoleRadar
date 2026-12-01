@@ -207,11 +207,14 @@ def test_canada_first_default_ranking_and_explicit_sort_override(conn):
         # unknown posting date: never hidden, ranks by the bucket it falls into
         _insert_job(cur, cid, name + "ca_undated", "Software Engineer", "Toronto, ON", days_old=0)
         cur.execute("UPDATE job_postings SET posted_at = NULL WHERE job_id = %s", (name + "ca_undated",))
-    expected = ["ca_1d", "ca_multi_3d",            # 1: Canada <= 7 days
-                "ca_20d",                          # 2: Canada <= 30 days
-                "ca_early_50d",                    # 3: Canada early-career <= 60 days
-                "ca_regular_50d", "ca_old_regular", "ca_old_early", "ca_undated",  # 4: other Canada (posted_at DESC NULLS LAST)
-                "us_remote", "us_early", "us_regular"]
+    # Recommended = early-career first (Canada, then elsewhere), then other non-senior roles Canada-first;
+    # newest first inside a bucket. See RECOMMENDED_RANK_SQL.
+    expected = ["ca_early_50d", "ca_old_early",   # 1: Canada early-career, any age
+                "us_early",                        # 2: early-career elsewhere
+                "ca_1d", "ca_multi_3d",            # 3: Canada, not senior, <= 7 days
+                "ca_20d", "ca_regular_50d", "ca_old_regular", "ca_undated",  # 4: other Canada (posted_at DESC NULLS LAST)
+                "us_remote",                       # 5: remote
+                "us_regular"]                      # 6: the rest
     with _api(conn) as client:
         def ids(**params):
             return [j["job_id"][len(name):] for j in client.get("/api/jobs", params={"company": name, "limit": 100, "freshness": "all", **params}).json()["jobs"]]

@@ -16,15 +16,17 @@ interface JobCardProps {
   selected?: boolean;
   /** Countries in the active Country filter: a job with several locations leads with the one the user asked for. */
   preferredCountries?: string[];
+  /** Cities/regions in the active Location filter: takes highest priority for multi-location cards. */
+  preferredLocations?: string[];
 }
 
-export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false, preferredCountries }) => {
-  // With a country filter active, a multi-location job shows the location that matches it (Toronto for Canada)
-  // instead of whichever location the employer listed first (San Francisco).
-  const matching = preferredCountries && preferredCountries.length > 0 && !preferredCountries.includes(job.country ?? "")
-    ? job.locations?.find((loc) => preferredCountries.includes(loc.country))
-    : undefined;
-  const locations = summarizeLocations({ ...job, locations: matching ? [matching, ...(job.locations || []).filter((loc) => loc !== matching)] : job.locations });
+export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false, preferredCountries, preferredLocations }) => {
+  // With a country or location filter active, a multi-location job leads with the location matching it
+  // (e.g. Toronto, ON for Canada) instead of whichever location the employer listed first (e.g. Eagan, MN).
+  const locations = summarizeLocations(job, {
+    countries: preferredCountries,
+    locations: preferredLocations,
+  });
   const cardLocations = [...new Set(locations.all.map((label) => label.split(" · ")[0]))];
   const primaryLocation = cardLocations[0] || "";
   const displayLocation = cardLocations.length > 1 ? `${primaryLocation} ${formatExtraLocations(cardLocations.length - 1)}` : primaryLocation;

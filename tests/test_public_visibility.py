@@ -131,8 +131,9 @@ def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
         assert visible == {"today", "d29", "d30", "undated_seen", "future_far"} and total == 5
         assert ids(freshness="recent") == (visible, 5) and ids(freshness="30d") == (visible, 5)   # 30d IS the default window
         assert client.get("/api/jobs", params={"freshness": "45d"}).status_code == 400
-        everything, all_total = ids(freshness="all")             # unbounded internal/debug view
-        assert everything == set(cases) | {"undated_seen", "undated_stale", "undated_old"} and all_total == 9
+        everything, all_total = ids(freshness="all")             # unbounded by age (internal/debug view)...
+        # ...but never shows a job no successful sync has confirmed for 7+ days (undated_stale: last seen 10 days ago)
+        assert everything == set(cases) | {"undated_seen", "undated_old"} and all_total == 8
         assert ids(freshness="14d")[0] == {"today"}          # (future_far is not "posted in the last 14 days")
         assert ids(freshness="week")[0] == {"today"}
         assert client.get("/api/jobs", params={"freshness": "yesterday"}).status_code == 400
@@ -187,8 +188,9 @@ def test_recommended_ordering_applies_after_the_freshness_filter(conn):
             return [j["job_id"][len(name):] for j in client.get("/api/jobs", params={"company": name, "limit": 100, **params}).json()["jobs"]]
         # old Canadian jobs no longer outrank fresh ones: they are simply not listed
         assert order() == ["ca_new", "us_new"]
-        # the unbounded view still uses the Canada-first buckets (old Canadian jobs beat the fresh US one)
-        assert order(freshness="all") == ["ca_new", "ca_old", "ca_coop_old", "us_new"]
+        # the unbounded view uses the same buckets: the Canadian co-op first (early career), then Canadian jobs
+        # (newest first), then the US one
+        assert order(freshness="all") == ["ca_coop_old", "ca_new", "ca_old", "us_new"]
         assert order(sort="newest") == ["us_new", "ca_new"]
 
 

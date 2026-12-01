@@ -191,13 +191,16 @@ async function fetchJson<T>(endpoint: string, signal?: AbortSignal): Promise<T> 
 
 export interface SourceStatus {
   source_name: string;
-  status: "healthy" | "degraded" | "unknown";
+  status: "healthy" | "degraded" | "stale" | "unknown";
   companies_tracked: number;
   companies_ok: number;
   companies_degraded: number;
+  companies_stale?: number;
   active_jobs: number;
   last_success_at: string | null;
+  oldest_success_at?: string | null;
   last_attempt_at: string | null;
+  freshness_slo_hours?: number;
 }
 
 export const apiClient = {
