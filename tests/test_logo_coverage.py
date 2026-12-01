@@ -25,7 +25,27 @@ PRIORITY = ["Amazon", "RBC", "TD", "BMO", "CIBC", "Manulife", "Sun Life", "Ontar
 MIME = {".svg", ".png", ".jpg", ".jpeg", ".webp"}
 # Employers added to the registry before an official logo asset was vendored. They must show the honest fallback
 # (no logo URL) rather than an invented or unverified image; move a name out of this set when its asset is added.
-NO_LOGO_YET = {"instacart", "affirm", "dialpad", "asana", "twilio"}
+NO_LOGO_YET = {
+    "affirm",
+    "aon3d",
+    "appnovation",
+    "asana",
+    "autotraderca",
+    "connor clark lunn investment management",
+    "dialpad",
+    "fellow",
+    "georgian",
+    "gomaterials",
+    "instacart",
+    "kabam",
+    "kepler communications",
+    "magnet forensics",
+    "shyftlabs",
+    "systemex",
+    "toboggan",
+    "twilio",
+    "viggle ai",
+}
 
 
 @pytest.mark.parametrize("company", [t["name"] for t in TARGETS])
