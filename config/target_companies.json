@@ -458,5 +458,75 @@
     "name": "Twilio",
     "ats": "greenhouse",
     "identifier": "twilio"
+  },
+  {
+    "name": "Kabam",
+    "ats": "lever",
+    "identifier": "kabam"
+  },
+  {
+    "name": "Connor, Clark & Lunn Investment Management",
+    "ats": "greenhouse",
+    "identifier": "cclconfidential"
+  },
+  {
+    "name": "Systemex",
+    "ats": "lever",
+    "identifier": "systemex"
+  },
+  {
+    "name": "ShyftLabs",
+    "ats": "lever",
+    "identifier": "shyftlabs"
+  },
+  {
+    "name": "AON3D",
+    "ats": "greenhouse",
+    "identifier": "aon3d"
+  },
+  {
+    "name": "Appnovation",
+    "ats": "greenhouse",
+    "identifier": "appnovation"
+  },
+  {
+    "name": "Magnet Forensics",
+    "ats": "lever",
+    "identifier": "magnetforensics"
+  },
+  {
+    "name": "Viggle AI",
+    "ats": "ashby",
+    "identifier": "viggle"
+  },
+  {
+    "name": "Georgian",
+    "ats": "ashby",
+    "identifier": "georgian"
+  },
+  {
+    "name": "AutoTrader.ca",
+    "ats": "greenhouse",
+    "identifier": "autotradercanada"
+  },
+  {
+    "name": "Kepler Communications",
+    "ats": "lever",
+    "identifier": "kepler"
+  },
+  {
+    "name": "Toboggan Labs",
+    "ats": "greenhouse",
+    "identifier": "tobogganlabs"
+  },
+  {
+    "name": "Fellow",
+    "ats": "ashby",
+    "identifier": "fellowai"
+  },
+  {
+    "name": "GoMaterials",
+    "ats": "lever",
+    "identifier": "gomaterials"
   }
 ]
