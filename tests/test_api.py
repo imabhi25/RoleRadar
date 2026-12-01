@@ -214,7 +214,8 @@ class TestApiEndpoints(unittest.TestCase):
 
         self.assertEqual(query_q, query_search)
         self.assertEqual(params_q, params_search)
-        self.assertEqual(params_q, [r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"] * 5)
+        pattern = r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"
+        self.assertEqual(params_q, [pattern, pattern, pattern, "python", pattern])
 
     @patch("api.main.get_db_cursor")
     def test_jobs_search_leading_trailing_whitespace(self, mock_get_db):
@@ -293,7 +294,12 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("l.location ~* %s", count_query)
         self.assertIn("s_s.name ~* %s", count_query)
         self.assertIn("EXISTS", count_query)
-        self.assertEqual(count_params, [r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"] * 5)
+        # descriptions are matched on the precomputed search_words tsvector (migration 017), never by stripping HTML
+        # and running a regex over every description at request time
+        self.assertIn("jp.search_words @@ (plainto_tsquery('simple', %s))", count_query)
+        self.assertNotIn("regexp_replace", count_query)
+        pattern = r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"
+        self.assertEqual(count_params, [pattern, pattern, pattern, "python", pattern])
 
     @patch("api.main.get_db_cursor")
     def test_jobs_search_reversed_token_order(self, mock_get_db):
@@ -818,7 +824,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertNotIn("NOW() - INTERVAL '1 day'", count_where)
         self.assertNotIn("NOW() - INTERVAL '1 days'", count_where)
 
-        data_where = data_query.split("WHERE jp.is_active = TRUE")[1].split("GROUP BY")[0]
+        data_where = data_query.split("WHERE jp.is_active = TRUE")[1].split("ORDER BY")[0]
         self.assertIn("jp.posted_at IS NOT NULL", data_where)
         self.assertIn("jp.posted_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')", data_where)
         self.assertNotIn("jp.created_at", data_where)
@@ -846,7 +852,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.posted_at >= NOW() - INTERVAL '7 days'", count_where)
         self.assertNotIn("jp.created_at", count_where)
 
-        data_where = data_query.split("WHERE jp.is_active = TRUE")[1].split("GROUP BY")[0]
+        data_where = data_query.split("WHERE jp.is_active = TRUE")[1].split("ORDER BY")[0]
         self.assertIn("jp.posted_at IS NOT NULL", data_where)
         self.assertIn("jp.posted_at >= NOW() - INTERVAL '7 days'", data_where)
         self.assertNotIn("jp.created_at", data_where)

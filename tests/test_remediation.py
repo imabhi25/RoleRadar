@@ -267,6 +267,9 @@ def test_ingestion_preserves_plain_markdown_and_table_semantics():
 def test_source_status_reports_degraded_sources_without_error_text(conn):
     client_name = "src" + uuid4().hex[:8]
     with conn.cursor() as cur:
+        # -b succeeded an hour ago (inside the 24h freshness SLO) and its latest run only partly succeeded
+        cur.execute("""INSERT INTO sync_runs(source_name,company_identifier,status,started_at,completed_at)
+                       VALUES ('statustest', %s, 'success', NOW() - INTERVAL '1 hour', NOW() - INTERVAL '1 hour')""", (client_name + "-b",))
         for ident, status, err in [(client_name + "-a", "success", None), (client_name + "-b", "partial_success", "secret internal detail")]:
             cur.execute("""INSERT INTO sync_runs(source_name,company_identifier,status,completed_at,error_message)
                            VALUES (%s,%s,%s,NOW(),%s)""", ("statustest", ident, status, err))
@@ -296,4 +299,6 @@ def test_duplicate_suppression_uses_hashable_keys_not_one_or_condition():
     sql = get_deduplication_sql_predicate("jp")
     assert sql.count("NOT EXISTS") == 2          # one per identity key, so each can be a hash anti join
     assert "split_part(jp2.source_url" in sql and "jp2.source_job_id" in sql
-    assert "jp2.source_name = jp.source_name AND NULLIF(jp2.source_job_id" in sql
+    # plain equalities so the unique (source_name, source_job_id) index can serve the anti join ('' never matches)
+    assert "jp2.source_name = jp.source_name AND jp2.source_job_id = jp.source_job_id AND jp2.source_job_id <> ''" in sql
+    assert "NULLIF(jp2.source_job_id" not in sql
