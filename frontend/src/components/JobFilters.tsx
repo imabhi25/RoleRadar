@@ -17,8 +17,8 @@ export interface SelectedFilters {
   compensation_currency?: string | null;
   sponsorship?: "all" | "available" | "not_required" | string;
   term: string[];
-  /** "recent" = the default public window (last 30 days); the others narrow it. */
-  freshness: "recent" | "today" | "week" | "14d";
+  /** "recent" = the default public window (last 30 days); "90d" widens it and the others narrow it. */
+  freshness: "recent" | "today" | "week" | "14d" | "90d";
 }
 
 interface JobFiltersProps {
@@ -41,6 +41,7 @@ const WORKPLACE_OPTIONS = [{ label: "Remote", value: "remote" }, { label: "Hybri
 const DATE_OPTIONS: { label: string; value: SelectedFilters["freshness"] }[] = [
   { label: "Last 30 days", value: "recent" }, { label: "Today (UTC)", value: "today" },
   { label: "Last 7 days", value: "week" }, { label: "Last 14 days", value: "14d" },
+  { label: "Last 90 days", value: "90d" },
 ];
 const EXPERIENCE_OPTIONS = [{ label: "Entry Level / New Grad", value: "entry" }, { label: "Mid Level", value: "mid" }, { label: "Senior / Staff / Lead", value: "senior" }];
 const EXPERIENCE_LABELS: Record<string, string> = {
@@ -348,7 +349,7 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
         </NativeSelect>
         <NativeSelect label="Date posted" value={selectedFilters.freshness} disabled={disabled}
           onChange={(value) => onFilterChange({ ...selectedFilters, freshness: value as SelectedFilters["freshness"] }, true)}>
-          {DATE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "recent" ? "Date posted" : option.label}</option>)}
+          {DATE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "recent" && selectedFilters.freshness === "recent" ? "Date posted" : option.label}</option>)}
         </NativeSelect>
       </div>
     </div>

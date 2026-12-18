@@ -380,6 +380,14 @@ _EXPERIENCE_CLASSIFIER_CASES = [
     ("Software Engineering Intern", "internship", "<p>Completed 2 years in the Computer Science program.</p>", "internship"),
     ("Software Developer Co-op", "co_op", "<p>Completed 2 years of university study in Computer Science.</p>", "internship"),
     ("Software Engineer, Intern", "internship", "<p>1 year of university education, or equivalent work experience.</p>", "internship"),
+    # A minimum age is not work experience
+    ("Software Development Engineer, Early Career - 2027 (CAN)", "new_grad", "<h3>Basic Qualifications</h3><p>- Are 18 years of age or older<br/>- Experience with Java</p>", "entry"),
+    ("Software Development Engineer, Early Career - 2027 (CAN)", "new_grad", "<p>Must be at least 18 years of age.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>Are 18 years of age or older</p>", "unknown"),
+    ("Software Engineer", "full_time", "<p>Are 18 years of age or older<br/>- 3+ years of software development experience</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>18 years of age and 3+ years of experience in Python.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3+ years of agent development.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3+ years of age-verification systems work.</p>", "mid"),
 ]
 
 
@@ -400,6 +408,9 @@ def test_classify_role_type_blocks_early_career_when_description_requires_two_pl
     # Ranges starting at 0 or 1 and "up to 2 years" keep early-career role types intact
     assert classify_role_type("Junior Software Developer", "<p>0-2 years of experience in Python.</p>") == "entry_level"
     assert classify_role_type("Software Engineer, New Grad", "<p>Up to 2 years of software development experience.</p>") == "new_grad"
+    # A minimum age never blocks a new-grad title
+    assert classify_role_type("Software Development Engineer, Early Career - 2027", "<p>Are 18 years of age or older</p>") == "new_grad"
+    assert extract_required_years("<p>Are 18 years of age or older</p>") is None
     assert extract_required_years("<p>Up to 2 years of experience.</p>") == 0
     assert extract_required_years("<p>1-2 years of experience.</p>") == 1
     assert extract_required_years("<p>2-4 years of experience.</p>") == 2

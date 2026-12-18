@@ -136,6 +136,9 @@ def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
         assert everything == set(cases) | {"undated_seen", "undated_old"} and all_total == 8
         assert ids(freshness="14d")[0] == {"today"}          # (future_far is not "posted in the last 14 days")
         assert ids(freshness="week")[0] == {"today"}
+        # 90d (the Early-Career Canada view) is the same rule over a longer period (its exact cutoff included): still no
+        # d270 or unconfirmed jobs
+        assert ids(freshness="90d")[0] == visible | {"d31", "undated_old"}
         assert client.get("/api/jobs", params={"freshness": "yesterday"}).status_code == 400
         # search, role filter and country filter all run inside the same window
         assert ids(q="Software")[0] == visible

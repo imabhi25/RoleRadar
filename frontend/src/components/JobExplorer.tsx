@@ -15,7 +15,7 @@ import { useSplitView } from "../hooks/useMediaQuery";
 import { resolveSkillFilter } from "../utils/skills";
 import { SlowLoadHint } from "./SlowLoadHint";
 import { checkJobLiveness, knownGoneJobIds } from "../utils/jobLiveness";
-import { isEarlyCareerCanadaFilters, isPlainAllRolesFilters, parseUrlSearch } from "../utils/urlState";
+import { EARLY_CAREER_CANADA_FRESHNESS, isEarlyCareerCanadaFilters, isPlainAllRolesFilters, parseUrlSearch } from "../utils/urlState";
 
 const PAGE_SIZE = 20;
 const SORT_OPTIONS = [
@@ -232,7 +232,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     filters.workplace_type.length === 0 &&
     !filters.min_compensation &&
     (!filters.sponsorship || filters.sponsorship === "all") &&
-    filters.freshness === "recent";
+    filters.freshness === EARLY_CAREER_CANADA_FRESHNESS;
 
   // Fetch jobs based on current filters and pagination offset
   const fetchJobs = useCallback(async () => {
@@ -503,7 +503,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
   const activeSortLabel = SORT_OPTIONS.find((o) => o.value === (filters.sort || "recommended"))?.label ?? "Recommended (Canada-first)";
   const landingScopeText = isEarlyCareerCanada
     ? (!filters.sort || filters.sort === "recommended"
-      ? "Showing Canadian internships, co-ops & entry-level roles"
+      ? `Showing Canadian internships, co-ops & entry-level roles${filters.freshness === EARLY_CAREER_CANADA_FRESHNESS ? " from the last 90 days" : ""}`
       : `Canadian early-career roles · Sorted by ${activeSortLabel}`)
     : isAllRoles
     ? (!filters.sort || filters.sort === "recommended"
@@ -525,6 +525,8 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
         role_type: [],
         experience_level: ["internship", "entry"],
         term: [],
+        // A narrower date the reader chose stays; the plain 30-day default widens to this view's own window.
+        freshness: filters.freshness === "recent" ? EARLY_CAREER_CANADA_FRESHNESS : filters.freshness,
       },
       1,
       true
@@ -541,6 +543,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
         role_type: [],
         experience_level: [],
         term: [],
+        freshness: filters.freshness === EARLY_CAREER_CANADA_FRESHNESS ? "recent" : filters.freshness,
       },
       1,
       true
