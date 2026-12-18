@@ -119,19 +119,19 @@ describe("Quality remediation regressions (Muse review findings)", () => {
   });
 
   describe("Entry Level classification safeguards", () => {
-    it("does not classify roles with 3+ years experience, consultant title, or mentoring juniors as Entry level", () => {
+    it("renders Mid level when the API classifies roles with 3+ years experience, consultant title, or mentoring juniors as mid", () => {
       const cibcDesc = `
         <p>You can demonstrate 3 plus years of experience in Java/J2EE.</p>
         <p>Proven and solid hands-on experience of a minimum of 3+ years in Microservices.</p>
         <p>Mentorship - Be able to coach junior developers in the team and provide technical guidance.</p>
       `;
-      const facts = postingHighlights("Consultant, Backend Developer", cibcDesc, "entry");
+      const facts = postingHighlights("Consultant, Backend Developer", cibcDesc, "mid");
       const expFact = facts.find((f) => f.key === "experience");
       expect(expFact?.value).not.toBe("Entry level");
       expect(expFact?.value).toBe("Mid level");
     });
 
-    it("preserves Entry level for genuine junior postings without contradictory requirements", () => {
+    it("preserves Entry level for genuine junior postings classified as entry by the API", () => {
       const juniorDesc = "<p>Great opportunity for graduates. 0-2 years of experience in Python.</p>";
       const facts = postingHighlights("Junior Software Developer", juniorDesc, "entry");
       const expFact = facts.find((f) => f.key === "experience");

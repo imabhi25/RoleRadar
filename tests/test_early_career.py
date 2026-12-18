@@ -11,8 +11,10 @@ from psycopg2.extras import Json
 from api.database import get_db_connection
 from api.main import app
 from ingestion.normalizer import (
+    classify_experience_level,
     classify_role_type,
     extract_academic_term,
+    extract_required_years,
     is_swe_role,
     is_user_facing_location_eligible,
     job_has_canada_location,
@@ -338,3 +340,108 @@ def test_experience_rank_does_not_treat_associate_directors_as_entry_level(conn)
         assert ids("mid") == set()  # An unranked Associate title alone does not prove mid-level.
         assert ids("internship") == {"intern"}
         assert ids("entry,senior") == {"junior", "grad", "director", "old_metadata", "senior", "manager"}
+
+
+_EXPERIENCE_CLASSIFIER_CASES = [
+    # 2+ years minimum must be mid (never entry or internship), regardless of title phrasing
+    ("Backend Engineer, Payments", "full_time", "<p>2-4 years of software engineering experience in Python or Go.</p>", "mid"),
+    ("Product Engineer", "full_time", "<h2>Requirements</h2><ul><li>2–5 years of experience building web applications.</li></ul>", "mid"),
+    ("Full Stack Engineer", "full_time", "<p>2 to 4 years of professional software development experience.</p>", "mid"),
+    ("Android Engineer", "full_time", "<p>2+ years of experience in Android development.</p>", "mid"),
+    ("Software Developer III", "full_time", "<p>2 years of experience programming in C++.</p>", "mid"),
+    ("Platform Engineer", "full_time", "<p>3+ years of backend engineering experience.</p>", "mid"),
+    ("Software Engineer (Java)", "full_time", "<p>4+ years’ experience developing distributed services.</p>", "mid"),
+    ("Junior Software Developer", "entry_level", "<p>2-4 years of software engineering experience required.</p>", "mid"),
+    ("Software Engineer, Early Career", "new_grad", "<p>3+ years of professional software development experience.</p>", "mid"),
+    ("Software Engineering Intern", "internship", "<p>2+ years of industry software engineering experience.</p>", "mid"),
+    ("Intern: Software Engineer", "internship", "<p>2+ years of experience required.</p>", "mid"),
+    ("Intern: Software Engineer", "internship", "<p>2+ years of experience required and completed 2 years of a CS degree.</p>", "mid"),
+    # Regular jobs mentioning education/university domains must still count required years
+    ("Software Engineer", "full_time", "<p>3+ years in education technology.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3+ years of education technology experience.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3 years in the education sector.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>5+ years in a quantitative role at a university.</p>", "mid"),
+    # Ranges starting at 0 or 1 and upper-bound phrasing ("up to 2 years") must stay entry
+    ("Junior Software Engineer", "entry_level", "<p>0-2 years of experience through employment, internship, or co-op programs.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>0-2 years of software engineering experience.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>1-2 years of experience building backend APIs.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>Up to 2 years of software development experience.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>Less than 2 years of professional software engineering experience.</p>", "entry"),
+    ("Software Engineer", "full_time", "<p>Under 2 years of experience in software development.</p>", "entry"),
+    ("Forward Deployed Software Engineer", "full_time", "<p>1+ years of relevant, post-college work experience.</p>", "entry"),
+    # Real new-grad, entry, and internship roles stay as they are (school durations never count as work experience)
+    ("Software Engineer, New Grad", "new_grad", "<p>Graduating with a BS/MS in Computer Science. Strong coding fundamentals.</p>", "entry"),
+    ("Software Engineer, New Grad", "new_grad", "<p>0-1 years of experience in software engineering.</p>", "entry"),
+    ("Junior Software Developer", "entry_level", "<h2>Preferred qualifications</h2><p>2+ years of experience in Python.</p>", "entry"),
+    ("Software Engineering Intern - Summer 2027", "internship", "<p>Currently pursuing a degree in Computer Science.</p>", "internship"),
+    ("Software Developer Co-op", "co_op", "<p>Completed at least 2 years of post-secondary education.</p>", "internship"),
+    ("Software Engineering Intern", "internship", "<p>Completed 2 years of a Computer Science degree.</p>", "internship"),
+    ("Software Engineering Intern", "internship", "<p>Completed 2 years in a CS program.</p>", "internship"),
+    ("Software Engineering Intern", "internship", "<p>Completed 2 years in the Computer Science program.</p>", "internship"),
+    ("Software Developer Co-op", "co_op", "<p>Completed 2 years of university study in Computer Science.</p>", "internship"),
+    ("Software Engineer, Intern", "internship", "<p>1 year of university education, or equivalent work experience.</p>", "internship"),
+]
+
+
+@pytest.mark.parametrize("title,role_type,description,expected", _EXPERIENCE_CLASSIFIER_CASES)
+def test_python_experience_classifier_two_year_cutoff_and_early_career_edge_cases(title, role_type, description, expected):
+    assert classify_experience_level(title, role_type, description) == expected
+
+
+def test_classify_role_type_blocks_early_career_when_description_requires_two_plus_years():
+    assert classify_role_type("Junior Software Developer", "<p>2-4 years of software engineering experience.</p>") == "full_time"
+    assert classify_role_type("Software Engineer, Early Career", "<p>3+ years of backend engineering experience.</p>") == "full_time"
+    # Explicit Intern and Co-op titles always keep internship / co_op role_type, never full_time
+    assert classify_role_type("Software Engineering Intern", "<p>2+ years of professional software development experience.</p>") == "internship"
+    assert classify_role_type("Software Developer Co-op", "<p>Completed at least 2 years of post-secondary education.</p>") == "co_op"
+    assert classify_role_type("Software Engineering Intern", "<p>Completed 2 years of a Computer Science degree.</p>") == "internship"
+    assert classify_role_type("Software Engineering Intern", "<p>Completed 2 years in a CS program.</p>") == "internship"
+    assert classify_role_type("Software Engineering Intern", "<p>Completed 2 years of university study.</p>") == "internship"
+    # Ranges starting at 0 or 1 and "up to 2 years" keep early-career role types intact
+    assert classify_role_type("Junior Software Developer", "<p>0-2 years of experience in Python.</p>") == "entry_level"
+    assert classify_role_type("Software Engineer, New Grad", "<p>Up to 2 years of software development experience.</p>") == "new_grad"
+    assert extract_required_years("<p>Up to 2 years of experience.</p>") == 0
+    assert extract_required_years("<p>1-2 years of experience.</p>") == 1
+    assert extract_required_years("<p>2-4 years of experience.</p>") == 2
+    assert extract_required_years("<p>Completed at least 2 years of post-secondary education.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>Completed 2 years of a Computer Science degree.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>Completed 2 years in a CS program.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>2+ years of experience required and completed 2 years of a CS degree.</p>", intern_only_experience=True) == 2
+    assert extract_required_years("<p>3+ years in education technology.</p>") == 3
+    assert extract_required_years("<p>5+ years in a quantitative role at a university.</p>") == 5
+
+
+def test_sql_and_api_early_career_filter_exclude_two_plus_years_and_match_python(conn):
+    name, cid = _company(conn)
+    with conn.cursor() as cur:
+        for idx, (title, role_type, desc, expected) in enumerate(_EXPERIENCE_CLASSIFIER_CASES):
+            cur.execute("SELECT jobber_experience_level(%s, %s, %s)", (title, role_type, desc))
+            sql_level = cur.fetchone()[0]
+            assert sql_level == expected, f"SQL mismatch for {title!r} / {desc!r}"
+            assert sql_level == classify_experience_level(title, role_type, desc)
+            key = f"{name}case{idx}"
+            _insert_job(cur, cid, key, title, "Toronto, ON", role_type=role_type)
+            cur.execute("UPDATE job_postings SET description = %s WHERE job_id = %s", (desc, key))
+
+    with _api(conn) as client:
+        early_resp = client.get("/api/jobs", params={"company": name, "experience_level": "internship,entry", "limit": 100})
+        assert early_resp.status_code == 200
+        early_jobs = early_resp.json()["jobs"]
+        early_ids = {j["job_id"] for j in early_jobs}
+        expected_early = {
+            f"{name}case{idx}"
+            for idx, (_, _, _, expected) in enumerate(_EXPERIENCE_CLASSIFIER_CASES)
+            if expected in ("internship", "entry")
+        }
+        assert early_ids == expected_early
+        assert all(j["experience_level"] in ("internship", "entry") for j in early_jobs)
+
+        mid_resp = client.get("/api/jobs", params={"company": name, "experience_level": "mid", "limit": 100})
+        assert mid_resp.status_code == 200
+        mid_ids = {j["job_id"] for j in mid_resp.json()["jobs"]}
+        expected_mid = {
+            f"{name}case{idx}"
+            for idx, (_, _, _, expected) in enumerate(_EXPERIENCE_CLASSIFIER_CASES)
+            if expected == "mid"
+        }
+        assert mid_ids == expected_mid

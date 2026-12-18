@@ -18,7 +18,7 @@ const rule = (selector: string) =>
 
 const base: JobDetail = {
   job_id: 'ashby:1', title: 'Senior Software Developer, Build Platform', company: 'Wealthsimple', location: 'Toronto, ON', country: 'Canada',
-  workplace_type: 'hybrid', role_type: 'full_time', source_name: 'ashby', skills: [], posted_at: '2026-09-28T12:00:00Z',
+  workplace_type: 'hybrid', role_type: 'full_time', experience_level: 'senior', source_name: 'ashby', skills: [], posted_at: '2026-09-28T12:00:00Z',
   company_apply_url: 'https://jobs.ashbyhq.com/wealthsimple/abc/application', description: '<p>Role text</p>',
 };
 afterEach(() => vi.restoreAllMocks());
@@ -146,6 +146,37 @@ describe('job facts grid', () => {
     expect(buildJobFacts({ ...base, posted_at: null, role_type: 'unknown', workplace_type: 'unspecified' })).toEqual([]);
     const facts = buildJobFacts({ ...base, workplace_type: 'remote' }, { primaryLocation: 'Canada · Remote' });
     expect(facts.map((f) => f.key)).toEqual(['posted', 'role']);
+  });
+
+  it('displays the API experience_level directly in the job detail facts without overriding from description text', async () => {
+    const view = await renderDetail({
+      ...base,
+      title: 'Backend Engineer',
+      role_type: 'full_time',
+      experience_level: 'mid',
+      description: '<p>2-4 years of software engineering experience.</p>',
+    });
+    expect(screen.getByLabelText('Job facts').textContent!.replace(/\s+/g, ' ')).toContain('Experience level Mid level');
+    view.unmount();
+
+    const entryView = await renderDetail({
+      ...base,
+      title: 'Software Engineer, New Grad',
+      role_type: 'new_grad',
+      experience_level: 'entry',
+      description: '<p>0-2 years of experience. 3+ years preferred.</p>',
+    });
+    expect(screen.getByLabelText('Job facts').textContent!.replace(/\s+/g, ' ')).toContain('Experience level Entry level');
+    entryView.unmount();
+
+    await renderDetail({
+      ...base,
+      title: 'Senior Software Engineer',
+      role_type: 'full_time',
+      experience_level: 'unknown',
+      description: '<p>5+ years of experience.</p>',
+    });
+    expect(screen.getByLabelText('Job facts').textContent).not.toContain('Experience level');
   });
 });
 
