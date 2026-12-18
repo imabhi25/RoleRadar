@@ -10,6 +10,34 @@ RoleRadar brings software engineering jobs from Canadian and US employers into o
 
 [![CI](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)
 
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources["Official career sites"]
+        ATS["Greenhouse · Lever · Ashby · Amazon · Google<br/>Shopify · Phenom · SuccessFactors"]
+        WD["Workday<br/>12 employers"]
+    end
+
+    subgraph Ingest["GitHub Actions · every 3 hours"]
+        Adapters["Provider adapters<br/>→ shared job model"]
+        Guard["Normalize and upsert<br/>failed fetch keeps jobs · large drops need confirmation"]
+    end
+
+    Runner["Self-hosted runner<br/>--scope workday · planned"]
+
+    ATS --> Adapters --> Guard
+    WD -. "blocks hosted runners" .-> Adapters
+    WD -.-> Runner -.-> Guard
+    Guard --> DB[(PostgreSQL)]
+    DB --> API["FastAPI API<br/>Vercel"] --> UI["React + TypeScript<br/>Vercel"]
+
+    classDef planned stroke-dasharray: 5 5
+    class Runner planned
+```
+
+Dashed lines are not live yet: Workday is blocked from GitHub-hosted runners until it moves to the self-hosted runner ([decision record](docs/decisions/002-workday-runner.md)).
+
 ## My role and key decisions
 
 I designed the PostgreSQL schema and wrote the Python pipeline that collects postings from official career pages. I built the search API with FastAPI and the frontend with React and TypeScript.
@@ -77,15 +105,7 @@ This project covers the full path from external data collection to a deployed in
 
 ## Architecture and stack
 
-```mermaid
-flowchart LR
-    Sources[Official employer / ATS feeds] --> Adapters[Python provider adapters]
-    Adapters --> Pipeline[Normalize, validate and upsert]
-    Pipeline --> DB[(PostgreSQL)]
-    DB --> API[FastAPI REST API]
-    API --> UI[React + TypeScript client]
-    Actions[Scheduled GitHub Actions] --> Adapters
-```
+The diagram is in [Architecture](#architecture) above.
 
 | Layer | Technologies |
 | --- | --- |
