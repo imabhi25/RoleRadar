@@ -503,7 +503,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
   const activeSortLabel = SORT_OPTIONS.find((o) => o.value === (filters.sort || "recommended"))?.label ?? "Recommended (Canada-first)";
   const landingScopeText = isEarlyCareerCanada
     ? (!filters.sort || filters.sort === "recommended"
-      ? `Showing Canadian internships, co-ops & entry-level roles${filters.freshness === EARLY_CAREER_CANADA_FRESHNESS ? " from the last 90 days" : ""}`
+      ? `Showing Canadian internships, co-ops & entry-level roles${filters.freshness === EARLY_CAREER_CANADA_FRESHNESS ? " from the last 120 days" : ""}`
       : `Canadian early-career roles · Sorted by ${activeSortLabel}`)
     : isAllRoles
     ? (!filters.sort || filters.sort === "recommended"

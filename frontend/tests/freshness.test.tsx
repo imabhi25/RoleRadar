@@ -21,24 +21,24 @@ describe('30-day public window in the UI', () => {
   });
 
   it('round-trips the narrower windows', () => {
-    for (const [param, value] of [['today', 'today'], ['week', 'week'], ['7d', 'week'], ['14d', '14d'], ['30d', 'recent'], ['90d', '90d']] as const) {
+    for (const [param, value] of [['today', 'today'], ['week', 'week'], ['7d', 'week'], ['14d', '14d'], ['30d', 'recent'], ['120d', '120d']] as const) {
       const parsed = parseUrlSearch(`?date=${param}`);
       expect(parsed.filters.freshness).toBe(value);
       expect(parseUrlSearch(serializeUrlSearch(parsed.filters, 1))).toEqual(parsed);
     }
   });
 
-  it('gives the default Early-Career Canada view 90 days, and keeps 30 days when the reader picks it', () => {
+  it('gives the default Early-Career Canada view 120 days, and keeps 30 days when the reader picks it', () => {
     for (const search of ['', '?date=all', '?date=garbage']) {
       const parsed = parseUrlSearch(search);
-      expect(parsed.filters).toMatchObject({ country: ['Canada'], experience_level: ['internship', 'entry'], freshness: '90d' });
+      expect(parsed.filters).toMatchObject({ country: ['Canada'], experience_level: ['internship', 'entry'], freshness: '120d' });
       expect(serializeUrlSearch(parsed.filters, 1)).toBe('');
     }
     const thirtyDays = { ...parseUrlSearch('').filters, freshness: 'recent' as const };
     expect(serializeUrlSearch(thirtyDays, 1)).toBe('?exp=internship%2Centry&country=Canada');
     expect(parseUrlSearch(serializeUrlSearch(thirtyDays, 1)).filters).toEqual(thirtyDays);
     expect(parseUrlSearch('?date=30d').filters).toEqual(thirtyDays);
-    expect(parseUrlSearch('?date=90d').filters).toMatchObject({ country: [], freshness: '90d' });
+    expect(parseUrlSearch('?date=120d').filters).toMatchObject({ country: [], freshness: '120d' });
   });
 
   it('only sends a freshness parameter for the narrower windows, never "all"', async () => {
@@ -54,7 +54,7 @@ describe('30-day public window in the UI', () => {
     expect(urls.join(' ')).not.toContain('freshness=all');
   });
 
-  it('offers Today, 7, 14 and 90 days and the 30-day default, and selecting one updates the filter', async () => {
+  it('offers Today, 7, 14 and 120 days and the 30-day default, and selecting one updates the filter', async () => {
     const onFilterChange = vi.fn();
     render(
       <JobFilters
@@ -66,7 +66,7 @@ describe('30-day public window in the UI', () => {
     );
     const user = userEvent.setup();
     const list = screen.getByRole('combobox', { name: 'Date posted' });
-    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['Date posted', 'Today (UTC)', 'Last 7 days', 'Last 14 days', 'Last 90 days']);
+    expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['Date posted', 'Today (UTC)', 'Last 7 days', 'Last 14 days', 'Last 120 days']);
     expect(list).toHaveValue('recent');
     await user.selectOptions(list, '14d');
     expect(onFilterChange).toHaveBeenCalledWith({ ...base, freshness: '14d' }, true);

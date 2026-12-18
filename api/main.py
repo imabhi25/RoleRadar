@@ -793,11 +793,11 @@ def get_company_stats(response: Response):
 VALID_WORKPLACE_TYPES = {"remote", "hybrid", "on_site", "onsite", "unspecified"}
 # "recent" (default, alias "45d") is the public 45-day visibility window; "all" is the unbounded
 # internal/debug view of every source-active job; the others narrow the public window further.
-VALID_FRESHNESS_FILTERS = {"recent", "all", "today", "week", "14d", "30d", "90d"}
+VALID_FRESHNESS_FILTERS = {"recent", "all", "today", "week", "14d", "30d", "120d"}
 FRESHNESS_WINDOW_DAYS = {"week": 7, "14d": 14}   # "30d" IS the default public window (see below)
-# "90d" follows the public-window rules (undated jobs included) over a longer period. The site's Early-Career Canada view
+# "120d" follows the public-window rules (undated jobs included) over a longer period. The site's Early-Career Canada view
 # uses it: campus and new-grad postings open months before they close.
-EXTENDED_VISIBILITY_DAYS = 90
+EXTENDED_VISIBILITY_DAYS = 120
 ROLE_NORMALIZATION_MAP = {
     "fulltime": "full_time",
     "full_time": "full_time",
@@ -1146,7 +1146,7 @@ def get_jobs(
     compensation_currency: Optional[str] = Query(default=None, description="Currency filter for compensation: CAD, USD, etc."),
     sponsorship: Optional[str] = Query(default="all", description="Sponsorship requirement: all, available, not_required"),
     term: Optional[List[str]] = Query(default=None, description="Academic term season: winter, summer, fall (single, comma-separated, or repeated)"),
-    freshness: Optional[str] = Query(default="recent", description="Posted-date window: recent/30d (the default 30-day public window), today, week, 14d, 90d, or all (unbounded, internal/debug)"),
+    freshness: Optional[str] = Query(default="recent", description="Posted-date window: recent/30d (the default 30-day public window), today, week, 14d, 120d, or all (unbounded, internal/debug)"),
     sort: str = Query(default="recommended", pattern=VALID_SORTS, description="recommended (default: early-career first, Canada first, senior roles last), newest, oldest, company, title"),
 ):
     """
@@ -1154,7 +1154,7 @@ def get_jobs(
     By default only jobs inside the 30-day public visibility window are listed (see
     get_public_visibility_sql_predicate); older source-active jobs stay stored but are hidden.
     freshness=30d is an alias of the default; all disables the window (internal/debug); today/week/14d narrow it;
-    90d widens it to 90 days.
+    120d widens it to 120 days.
     """
     reject_nul(
         search, q, country, location, company, skill, workplace_type, role_type,
@@ -1177,7 +1177,7 @@ def get_jobs(
     elif cleaned_freshness in FRESHNESS_WINDOW_DAYS:
         days = FRESHNESS_WINDOW_DAYS[cleaned_freshness]
         window = lambda alias: get_week_freshness_sql_predicate(table_alias=alias, freshness_days=days)
-    elif cleaned_freshness == "90d":
+    elif cleaned_freshness == "120d":
         window = lambda alias: get_public_visibility_sql_predicate(table_alias=alias, days=EXTENDED_VISIBILITY_DAYS)
     elif cleaned_freshness == "all":
         window = None  # unbounded by age (still subject to the source-sync freshness rule below)

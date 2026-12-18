@@ -253,13 +253,13 @@ describe('Combined location and country control, Early-Career Canada by default'
     expect(screen.getByRole('button', { name: /Early-Career Canada/i })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('the default view asks for 90 days; All Roles goes back to 30, and a narrower date survives the switch', async () => {
+  it('the default view asks for 120 days; All Roles goes back to 30, and a narrower date survives the switch', async () => {
     mockApi();
     window.history.replaceState(null, '', '/jobs');
     render(<App />);
-    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['Canada'], freshness: '90d' })));
-    expect(screen.getByRole('combobox', { name: 'Date posted' })).toHaveValue('90d');
-    expect(screen.getByTestId('landing-scope-indicator')).toHaveTextContent('from the last 90 days');
+    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['Canada'], freshness: '120d' })));
+    expect(screen.getByRole('combobox', { name: 'Date posted' })).toHaveValue('120d');
+    expect(screen.getByTestId('landing-scope-indicator')).toHaveTextContent('from the last 120 days');
 
     await userEvent.click(screen.getByRole('button', { name: 'All Roles' }));
     await waitFor(() => expect(lastQuery().country).toBeUndefined());

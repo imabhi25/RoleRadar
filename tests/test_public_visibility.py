@@ -114,7 +114,7 @@ def _company(conn):
 
 def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
     name, cid = _company(conn)
-    cases = {"today": 0, "d29": 29, "d30": 30, "d31": 31, "d270": 270, "future_far": -10}
+    cases = {"today": 0, "d29": 29, "d30": 30, "d31": 31, "d119": 119, "d121": 121, "d270": 270, "future_far": -10}
     with conn.cursor() as cur:
         for key, age in cases.items():
             _insert(cur, cid, name + key, days_old=age)
@@ -133,12 +133,12 @@ def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
         assert client.get("/api/jobs", params={"freshness": "45d"}).status_code == 400
         everything, all_total = ids(freshness="all")             # unbounded by age (internal/debug view)...
         # ...but never shows a job no successful sync has confirmed for 7+ days (undated_stale: last seen 10 days ago)
-        assert everything == set(cases) | {"undated_seen", "undated_old"} and all_total == 8
+        assert everything == set(cases) | {"undated_seen", "undated_old"} and all_total == 10
         assert ids(freshness="14d")[0] == {"today"}          # (future_far is not "posted in the last 14 days")
         assert ids(freshness="week")[0] == {"today"}
-        # 90d (the Early-Career Canada view) is the same rule over a longer period (its exact cutoff included): still no
-        # d270 or unconfirmed jobs
-        assert ids(freshness="90d")[0] == visible | {"d31", "undated_old"}
+        # 120d (the Early-Career Canada view) is the same rule over a longer period: still no
+        # d121, d270 or unconfirmed jobs
+        assert ids(freshness="120d")[0] == visible | {"d31", "d119", "undated_old"}
         assert client.get("/api/jobs", params={"freshness": "yesterday"}).status_code == 400
         # search, role filter and country filter all run inside the same window
         assert ids(q="Software")[0] == visible
@@ -148,7 +148,7 @@ def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
     with conn.cursor() as cur:
         cur.execute("SELECT source_job_id, is_active FROM job_postings WHERE company_id=%s", (cid,))
         rows = {r[0][len(name):]: r[1] for r in cur.fetchall()}
-    assert rows["d31"] is True and rows["d270"] is True and rows["undated_stale"] is True and rows["undated_old"] is True and len(rows) == 9
+    assert rows["d31"] is True and rows["d270"] is True and rows["undated_stale"] is True and rows["undated_old"] is True and len(rows) == 11
 
 
 def test_every_visible_count_agrees_with_what_can_be_browsed(conn):
