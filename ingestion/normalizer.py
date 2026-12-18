@@ -699,6 +699,131 @@ FULL_TIME_EXPLICIT_REGEX = re.compile(
     re.IGNORECASE,
 )
 
+_EXP_SECTION_HEADER_RE = re.compile(
+    r"^(?:preferred qualifications|desired qualifications|nice to have|requirements|qualifications|responsibilities|about us|about the company):?$",
+    re.IGNORECASE,
+)
+_EXP_PREFERRED_HEADER_RE = re.compile(
+    r"preferred|desired|nice.to.have|bonus|stand.out|company|about us",
+    re.IGNORECASE,
+)
+_EXP_PREFERRED_LINE_RE = re.compile(
+    r"\b(?:preferred|preferably|bonus|nice.to.have|not required)\b",
+    re.IGNORECASE,
+)
+_EXP_YEARS_RE = re.compile(
+    r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
+    r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
+    r"(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)"
+    r"|(?:of|in)[ ]+([a-z0-9#+./-]+))",
+    re.IGNORECASE,
+)
+_EXP_ACADEMIC_NOUN_RE = re.compile(
+    r"^(?:university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate)$",
+    re.IGNORECASE,
+)
+_EXP_MENTOR_RE = re.compile(
+    r"\b(?:coach|mentor|guide|supervise|direct)\b[^.\n]{0,80}\b(?:junior|entry|interns?)\b",
+    re.IGNORECASE,
+)
+_EXP_SENIOR_TITLE_RE = re.compile(
+    r"\b(?:senior|sr[.]?|lead|staff|principal|architect|director|vp|head|manager|distinguished)\b",
+    re.IGNORECASE,
+)
+_EXP_ENTRY_TITLE_RE = re.compile(
+    r"\b(?:junior|jr[.]?|entry[ -]?level|new[ -]?grad(?:uate)?|recent[ -]?grad(?:uate)?|early[ -]?career|campus[ -]?hire)\b",
+    re.IGNORECASE,
+)
+_EXP_CONSULTANT_TITLE_RE = re.compile(r"\b(?:consultant|specialist|advisor)\b", re.IGNORECASE)
+_EXP_MID_TITLE_RE = re.compile(r"\b(?:mid[ -]?level|intermediate)\b", re.IGNORECASE)
+
+
+def extract_required_years(description: Optional[str]) -> Optional[int]:
+    """
+    Extracts the minimum required years of work experience from a job description,
+    mirroring PostgreSQL jobber_experience_level (migration 019).
+
+    Ranges starting at 0 or 1 ("0-2 years", "1-2 years") and upper-bound phrasing
+    ("up to 2 years", "less than 2 years", "under 2 years") return 0 or 1 so they
+    remain eligible for entry-level classification. Preferred/company sections and
+    academic study durations ("2 years of university") are ignored.
+    """
+    if not description:
+        return None
+    content = re.sub(r"<h[1-6][^>]*>", "\n# ", description, flags=re.IGNORECASE)
+    content = re.sub(r"<(/(?:p|li|h[1-6])|br)[^>]*>", "\n", content, flags=re.IGNORECASE)
+    content = re.sub(r"<[^>]*>", " ", content)
+
+    preferred = False
+    required_years: Optional[int] = None
+    for line in content.split("\n"):
+        if line.startswith("# ") or _EXP_SECTION_HEADER_RE.match(line.strip()):
+            preferred = bool(_EXP_PREFERRED_HEADER_RE.search(line))
+            continue
+        if preferred or _EXP_PREFERRED_LINE_RE.search(line):
+            continue
+        line_years: Optional[int] = None
+        has_or = bool(re.search(r"\bor\b", line, re.IGNORECASE))
+        for match in _EXP_YEARS_RE.finditer(line):
+            skill_noun = match.group(3)
+            if skill_noun and _EXP_ACADEMIC_NOUN_RE.match(skill_noun):
+                continue
+            matched_years = 0 if match.group(1) is not None else int(match.group(2))
+            if has_or:
+                line_years = matched_years if line_years is None else min(line_years, matched_years)
+            else:
+                line_years = matched_years if line_years is None else max(line_years, matched_years)
+        if line_years is not None:
+            required_years = line_years if required_years is None else max(required_years, line_years)
+    return required_years
+
+
+def classify_experience_level(
+    title: Optional[str],
+    role_type: Optional[str] = None,
+    description: Optional[str] = None,
+) -> str:
+    """
+    Classifies seniority into 'internship', 'entry', 'mid', 'senior', or 'unknown'.
+    Mirrors PostgreSQL jobber_experience_level(title, role_type, description) (migration 019).
+    """
+    title_str = title or ""
+    role_str = role_type or ""
+    is_intern = (
+        role_str in ("internship", "co_op")
+        or bool(CO_OP_REGEX.search(title_str))
+        or bool(INTERNSHIP_REGEX.search(title_str))
+        or bool(STUDENT_ROLE_REGEX.search(title_str))
+    )
+    if not is_intern and _EXP_SENIOR_TITLE_RE.search(title_str):
+        return "senior"
+
+    required_years = extract_required_years(description)
+    content = re.sub(r"<h[1-6][^>]*>", "\n# ", description or "", flags=re.IGNORECASE)
+    content = re.sub(r"<(/(?:p|li|h[1-6])|br)[^>]*>", "\n", content, flags=re.IGNORECASE)
+    content = re.sub(r"<[^>]*>", " ", content)
+
+    if not is_intern and _EXP_MENTOR_RE.search(content):
+        if required_years is None or required_years < 3:
+            required_years = 3
+    if not is_intern and _EXP_CONSULTANT_TITLE_RE.search(title_str):
+        if required_years is None or required_years < 3:
+            required_years = 3
+
+    if required_years is not None and required_years >= 8:
+        return "senior"
+    if required_years is not None and required_years >= 2:
+        return "mid"
+    if is_intern:
+        return "internship"
+    if role_str in ("new_grad", "entry_level") or _EXP_ENTRY_TITLE_RE.search(title_str):
+        return "entry"
+    if required_years is not None:
+        return "entry"
+    if _EXP_MID_TITLE_RE.search(title_str):
+        return "mid"
+    return "unknown"
+
 
 def classify_role_type(
     title: Optional[str],
@@ -711,29 +836,34 @@ def classify_role_type(
 
     Evaluates primarily based on high-signal title evidence, using structured
     raw_job_type only when the title is silent. Description text is never used to
-    promote a role to early-career (full-time postings routinely mention internships).
+    promote a role to early-career (full-time postings routinely mention internships),
+    but a description that requires 2+ years of experience prevents classifying a role
+    as internship, co_op, new_grad, or entry_level.
     """
     if not title or not title.strip():
         return "unknown"
 
     title_clean = title.strip()
     raw_jt_lower = raw_job_type.lower() if raw_job_type else ""
+    required_years = extract_required_years(description)
+    requires_experienced = required_years is not None and required_years >= 2
 
-    # 1. Co-op (e.g. "Software Developer Co-op", "4 month co-op")
-    if CO_OP_REGEX.search(title_clean):
-        return "co_op"
+    if not requires_experienced:
+        # 1. Co-op (e.g. "Software Developer Co-op", "4 month co-op")
+        if CO_OP_REGEX.search(title_clean):
+            return "co_op"
 
-    # 2. Internship / student roles. Word boundary prevents "internal", "international".
-    if INTERNSHIP_REGEX.search(title_clean) or STUDENT_ROLE_REGEX.search(title_clean):
-        return "internship"
+        # 2. Internship / student roles. Word boundary prevents "internal", "international".
+        if INTERNSHIP_REGEX.search(title_clean) or STUDENT_ROLE_REGEX.search(title_clean):
+            return "internship"
 
-    # 3. New grad / campus hire / early career
-    if NEW_GRAD_REGEX.search(title_clean):
-        return "new_grad"
+        # 3. New grad / campus hire / early career
+        if NEW_GRAD_REGEX.search(title_clean):
+            return "new_grad"
 
-    # 4. Entry level / junior
-    if ENTRY_LEVEL_REGEX.search(title_clean):
-        return "entry_level"
+        # 4. Entry level / junior
+        if ENTRY_LEVEL_REGEX.search(title_clean):
+            return "entry_level"
 
     # 5. Senior / Staff / Principal / Architect explicitly indicates full-time professional career role
     if FULL_TIME_EXPLICIT_REGEX.search(title_clean):
@@ -741,9 +871,9 @@ def classify_role_type(
 
     # 6. Structured provider job type (e.g. Lever commitment "Intern", Jobicy "Full-Time")
     if raw_jt_lower:
-        if re.search(r"\bco[\s\-]?op\b", raw_jt_lower):
+        if not requires_experienced and re.search(r"\bco[\s\-]?op\b", raw_jt_lower):
             return "co_op"
-        if re.search(r"\bintern(?:ship)?\b", raw_jt_lower):
+        if not requires_experienced and re.search(r"\bintern(?:ship)?\b", raw_jt_lower):
             return "internship"
         if any(term in raw_jt_lower for term in ["full-time", "full time", "permanent"]):
             return "full_time"

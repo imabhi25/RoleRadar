@@ -1,24 +1,18 @@
 import type { JobFact } from "./jobFacts";
 
-/** Highlights source statements without inventing a level or turning preferred degrees into requirements. */
-export function postingHighlights(title: string, sanitizedHtml: string, experienceLevel?: string | null): JobFact[] {
+const LEVEL_LABELS: Record<string, string> = {
+  internship: "Internship",
+  entry: "Entry level",
+  mid: "Mid level",
+  senior: "Senior",
+};
+
+/** Displays the API-classified experience level directly without guessing, plus required education highlights. */
+export function postingHighlights(_title: string, sanitizedHtml: string, experienceLevel?: string | null): JobFact[] {
   const facts: JobFact[] = [];
-  const levels: Record<string, string> = { internship: "Internship", entry: "Entry level", mid: "Mid level", senior: "Senior" };
-  const rawLevel = experienceLevel !== undefined ? levels[experienceLevel || ""] : title.match(/\b(principal|staff|senior|junior|entry[ -]level|intern|internship|mid[ -]level)\b/i)?.[0];
-
-  const plainText = sanitizedHtml ? sanitizedHtml.replace(/<[^>]+>/g, " ") : "";
-  const contradictsEntry =
-    /\b(?:consultant|specialist|advisor|lead|staff|principal|senior)\b/i.test(title) ||
-    /\b(?:coach|mentor|guide|supervise)\b[^.]{0,80}\b(?:junior|entry|interns?)\b/i.test(plainText) ||
-    /\b(?:[3-9]|\d{2})\+?\s*(?:plus\s+)?years?\b/i.test(plainText);
-
-  let effectiveLevel = rawLevel;
-  if (rawLevel?.toLowerCase() === "entry level" && contradictsEntry) {
-    effectiveLevel = /\b(?:[3-7])\+?\s*(?:plus\s+)?years?\b/i.test(plainText) ? "Mid level" : undefined;
-  }
-
-  if (effectiveLevel) {
-    facts.push({ key: "experience", label: "Experience level", value: effectiveLevel[0].toUpperCase() + effectiveLevel.slice(1).toLowerCase() });
+  const displayLevel = experienceLevel ? LEVEL_LABELS[experienceLevel] : undefined;
+  if (displayLevel) {
+    facts.push({ key: "experience", label: "Experience level", value: displayLevel });
   }
   const doc = new DOMParser().parseFromString(sanitizedHtml, "text/html");
   let required = false;

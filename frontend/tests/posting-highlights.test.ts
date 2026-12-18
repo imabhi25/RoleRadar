@@ -16,9 +16,22 @@ describe("source-backed posting highlights", () => {
     expect(highlights("Software Engineer", '<h2>Requirements</h2><p>A bachelor’s degree is preferred but not required.</p>')).toEqual([]);
   });
 
-  it("shows only explicit title levels and never infers Mid from Engineer II", () => {
-    expect(postingHighlights("Senior Software Engineer", "")).toEqual([{ key: "experience", label: "Experience level", value: "Senior" }]);
-    expect(postingHighlights("Software Development Engineer II", "")).toEqual([]);
+  it("displays the API experience level directly and never guesses from title or description", () => {
+    expect(postingHighlights("Senior Software Engineer", "", "senior")).toEqual([
+      { key: "experience", label: "Experience level", value: "Senior" },
+    ]);
+    expect(postingHighlights("Backend Engineer", "<p>2-4 years of experience</p>", "mid")).toEqual([
+      { key: "experience", label: "Experience level", value: "Mid level" },
+    ]);
+    expect(postingHighlights("Software Engineer, New Grad", "<p>0-2 years of experience</p>", "entry")).toEqual([
+      { key: "experience", label: "Experience level", value: "Entry level" },
+    ]);
+    expect(postingHighlights("Software Engineering Intern", "", "internship")).toEqual([
+      { key: "experience", label: "Experience level", value: "Internship" },
+    ]);
+    expect(postingHighlights("Software Development Engineer II", "", "unknown")).toEqual([]);
+    expect(postingHighlights("Senior Software Engineer", "<p>5+ years of experience</p>", null)).toEqual([]);
+    expect(postingHighlights("Senior Software Engineer", "<p>5+ years of experience</p>", undefined)).toEqual([]);
   });
 
   it("keeps company background and unclassified education out of the requirements grid", () => {

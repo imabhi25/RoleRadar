@@ -109,7 +109,7 @@ async def add_security_headers(request, call_next):
 # The newest migration this code depends on (search_words, sync-freshness indexes). /api/health reports 503 until the
 # database has it, so a deploy that outruns the migrate workflow is visible to monitoring instead of serving 500s.
 # tests/test_health_and_freshness.py fails if this falls behind the newest file in db/migrations/.
-REQUIRED_SCHEMA_VERSION = "018_ingestion_state.sql"
+REQUIRED_SCHEMA_VERSION = "019_early_career_two_year_cutoff.sql"
 # Columns the public queries read; a cheap LIMIT 0 select proves they exist without touching any rows.
 _HEALTH_COLUMNS_SQL = "SELECT search_words, search_document, experience_level, last_seen_at FROM job_postings LIMIT 0"
 
@@ -976,18 +976,23 @@ def _posted_within(days: int) -> str:
 
 _SENIOR_TITLE_REGEX = r"\y(?:senior|sr|staff|principal|lead|director|head|manager|architect|distinguished|vp)\y"
 # A verified internship / co-op classification (role type from the source, or the experience level derived from the
-# title/description by jobber_experience_level, migration 016) is the strongest signal and wins over any seniority word
-# in the title: "Technical Program Manager Intern" is an internship, not a manager role.
-_INTERNSHIP_RANK_SQL = "(jp.role_type IN ('internship', 'co_op') OR COALESCE(jp.experience_level, '') = 'internship')"
+# title/description by jobber_experience_level, migration 019) is the strongest signal and wins over any seniority word
+# in the title: "Technical Program Manager Intern" is an internship, not a manager role — unless the posting requires
+# 2+ years of experience (reclassified to mid/senior).
+_INTERNSHIP_RANK_SQL = (
+    "(COALESCE(jp.experience_level, '') = 'internship' OR "
+    "(jp.role_type IN ('internship', 'co_op') AND COALESCE(jp.experience_level, '') NOT IN ('mid', 'senior')))"
+)
 # Senior = derived level "senior", or a seniority word in the title, unless the posting is a verified internship/co-op.
 _SENIOR_RANK_SQL = (
     f"(NOT {_INTERNSHIP_RANK_SQL} AND "
     f"(COALESCE(jp.experience_level, '') = 'senior' OR jp.title ~* '{_SENIOR_TITLE_REGEX}'))"
 )
-# Early career = internship/co-op, or a new-grad / entry-level classification that no seniority signal contradicts.
+# Early career = internship/co-op, or a new-grad / entry-level classification that no mid/senior signal contradicts.
 _EARLY_CAREER_RANK_SQL = (
     f"({_INTERNSHIP_RANK_SQL} OR "
-    f"(({_EARLY_CAREER_SQL} OR COALESCE(jp.experience_level, '') = 'entry') AND NOT {_SENIOR_RANK_SQL}))"
+    f"(({_EARLY_CAREER_SQL} OR COALESCE(jp.experience_level, '') = 'entry') "
+    f"AND COALESCE(jp.experience_level, '') NOT IN ('mid', 'senior') AND NOT {_SENIOR_RANK_SQL}))"
 )
 
 # Recommended ordering for RoleRadar's audience (students and new grads, Canada first). Lower bucket ranks first;

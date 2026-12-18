@@ -23,8 +23,10 @@ from ingestion.freshness import (
 from ingestion.http_client import HardenedHttpClient, IngestionFetchError
 from ingestion.normalizer import (
     VALID_ROLE_TYPES,
+    classify_experience_level,
     classify_role_type,
     classify_workplace,
+    extract_required_years,
     is_swe_role,
     normalize_location_and_country,
 )
@@ -39,6 +41,8 @@ __all__ = [
     "classify_workplace",
     "normalize_location_and_country",
     "classify_role_type",
+    "classify_experience_level",
+    "extract_required_years",
     "VALID_ROLE_TYPES",
     "DEFAULT_FRESHNESS_DAYS",
     "FRESHNESS_RECENTLY_POSTED",
