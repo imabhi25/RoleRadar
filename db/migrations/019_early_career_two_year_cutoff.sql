@@ -28,9 +28,9 @@ BEGIN
     END IF;
 
     IF is_intern THEN
-        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\y()';
+        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\y';
     ELSE
-        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)|(?:of|in)[ ]+([a-z0-9#+./-]+))';
+        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)|(?:of|in)[ ]+[a-z0-9#+./-]+)';
     END IF;
 
     content := regexp_replace(COALESCE(description,''), '<h[1-6][^>]*>', E'\n# ', 'gi');
@@ -45,12 +45,6 @@ BEGIN
         IF preferred OR line ~* '\y(preferred|preferably|bonus|nice.to.have|not required)\y' THEN CONTINUE; END IF;
         line_years := NULL;
         FOR matches IN SELECT regexp_matches(line, years_pattern, 'gi') LOOP
-            IF matches[3] IS NOT NULL AND (
-                matches[3] ~* '^(university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate|post-secondary|postsecondary|post|program|diploma)$'
-                OR line ~* 'years?[''’]?[ ]+(?:of|in)[ ]+(?:post[- ]?secondary|(?:a|an|the)[ ]+[^.,;\n]{0,60}\y(?:degree|program|diploma|bachelor|master|phd|undergraduate|university|college|school|education|study|studies|coursework)\y)'
-            ) THEN
-                CONTINUE;
-            END IF;
             matched_years := CASE WHEN matches[1] IS NOT NULL THEN 0 ELSE matches[2]::int END;
             IF line ~* '\yor\y' THEN line_years := LEAST(COALESCE(line_years, matched_years), matched_years);
             ELSE line_years := GREATEST(COALESCE(line_years, 0), matched_years); END IF;

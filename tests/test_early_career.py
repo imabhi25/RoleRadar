@@ -355,6 +355,12 @@ _EXPERIENCE_CLASSIFIER_CASES = [
     ("Software Engineer, Early Career", "new_grad", "<p>3+ years of professional software development experience.</p>", "mid"),
     ("Software Engineering Intern", "internship", "<p>2+ years of industry software engineering experience.</p>", "mid"),
     ("Intern: Software Engineer", "internship", "<p>2+ years of experience required.</p>", "mid"),
+    ("Intern: Software Engineer", "internship", "<p>2+ years of experience required and completed 2 years of a CS degree.</p>", "mid"),
+    # Regular jobs mentioning education/university domains must still count required years
+    ("Software Engineer", "full_time", "<p>3+ years in education technology.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3+ years of education technology experience.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>3 years in the education sector.</p>", "mid"),
+    ("Software Engineer", "full_time", "<p>5+ years in a quantitative role at a university.</p>", "mid"),
     # Ranges starting at 0 or 1 and upper-bound phrasing ("up to 2 years") must stay entry
     ("Junior Software Engineer", "entry_level", "<p>0-2 years of experience through employment, internship, or co-op programs.</p>", "entry"),
     ("Software Engineer", "full_time", "<p>0-2 years of software engineering experience.</p>", "entry"),
@@ -397,9 +403,12 @@ def test_classify_role_type_blocks_early_career_when_description_requires_two_pl
     assert extract_required_years("<p>Up to 2 years of experience.</p>") == 0
     assert extract_required_years("<p>1-2 years of experience.</p>") == 1
     assert extract_required_years("<p>2-4 years of experience.</p>") == 2
-    assert extract_required_years("<p>Completed at least 2 years of post-secondary education.</p>") is None
-    assert extract_required_years("<p>Completed 2 years of a Computer Science degree.</p>") is None
-    assert extract_required_years("<p>Completed 2 years in a CS program.</p>") is None
+    assert extract_required_years("<p>Completed at least 2 years of post-secondary education.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>Completed 2 years of a Computer Science degree.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>Completed 2 years in a CS program.</p>", intern_only_experience=True) is None
+    assert extract_required_years("<p>2+ years of experience required and completed 2 years of a CS degree.</p>", intern_only_experience=True) == 2
+    assert extract_required_years("<p>3+ years in education technology.</p>") == 3
+    assert extract_required_years("<p>5+ years in a quantitative role at a university.</p>") == 5
 
 
 def test_sql_and_api_early_career_filter_exclude_two_plus_years_and_match_python(conn):

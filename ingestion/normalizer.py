@@ -714,22 +714,14 @@ _EXP_PREFERRED_LINE_RE = re.compile(
 _EXP_INTERN_YEARS_RE = re.compile(
     r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
     r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
-    r"(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\b()",
+    r"(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\b",
     re.IGNORECASE,
 )
 _EXP_YEARS_RE = re.compile(
     r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
     r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
     r"(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)"
-    r"|(?:of|in)[ ]+([a-z0-9#+./-]+))",
-    re.IGNORECASE,
-)
-_EXP_ACADEMIC_NOUN_RE = re.compile(
-    r"^(?:university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate|post-secondary|postsecondary|post|program|diploma)$",
-    re.IGNORECASE,
-)
-_EXP_SCHOOL_PHRASE_RE = re.compile(
-    r"years?['’]?[ ]+(?:of|in)[ ]+(?:post[- ]?secondary|(?:a|an|the)[ ]+[^.,;\n]{0,60}\b(?:degree|program|diploma|bachelor|master|phd|undergraduate|university|college|school|education|study|studies|coursework)\b)",
+    r"|(?:of|in)[ ]+[a-z0-9#+./-]+)",
     re.IGNORECASE,
 )
 _EXP_MENTOR_RE = re.compile(
@@ -755,11 +747,11 @@ def extract_required_years(description: Optional[str], *, intern_only_experience
 
     Ranges starting at 0 or 1 ("0-2 years", "1-2 years") and upper-bound phrasing
     ("up to 2 years", "less than 2 years", "under 2 years") return 0 or 1 so they
-    remain eligible for entry-level classification. Preferred/company sections and
-    academic/school durations ("2 years of university", "2 years of post-secondary
-    education", "2 years of a Computer Science degree", "2 years in a CS program")
-    are ignored. When intern_only_experience is True, only phrases explicitly about
-    experience (e.g. "2+ years of experience") are counted.
+    remain eligible for entry-level classification. Preferred/company sections are
+    ignored. When intern_only_experience is True (intern, co-op, and student roles),
+    only phrases explicitly about experience (e.g. "2+ years of experience") are
+    counted so school durations ("post-secondary education", "of a CS degree",
+    "in a CS program", "of university study") never count as work experience.
     """
     if not description:
         return None
@@ -779,12 +771,6 @@ def extract_required_years(description: Optional[str], *, intern_only_experience
         line_years: Optional[int] = None
         has_or = bool(re.search(r"\bor\b", line, re.IGNORECASE))
         for match in pattern.finditer(line):
-            skill_noun = match.group(3)
-            if skill_noun and (
-                _EXP_ACADEMIC_NOUN_RE.match(skill_noun)
-                or _EXP_SCHOOL_PHRASE_RE.search(line)
-            ):
-                continue
             matched_years = 0 if match.group(1) is not None else int(match.group(2))
             if has_or:
                 line_years = matched_years if line_years is None else min(line_years, matched_years)
