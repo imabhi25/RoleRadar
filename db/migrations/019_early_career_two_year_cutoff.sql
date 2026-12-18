@@ -3,7 +3,9 @@
 --    is classified as 'mid' (or 'senior' at 8+), never 'internship' or 'entry'.
 -- 2. Ranges starting at 0 or 1 ("0-2 years", "1-2 years") and upper-bound phrasing ("up to 2 years",
 --    "less than 2 years", "under 2 years") stay 'entry'.
--- 3. Academic study durations ("completed 2 years of university") do not count as work experience.
+-- 3. Academic/school durations ("2 years of university", "2 years of post-secondary education",
+--    "2 years of a Computer Science degree", "2 years in a CS program") never count as work experience,
+--    and intern/co-op titles only count years when the phrase is explicitly about experience.
 CREATE OR REPLACE FUNCTION jobber_experience_level(job_title text, role text, description text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE
@@ -15,6 +17,7 @@ DECLARE
     line_years int;
     matched_years int;
     is_intern boolean;
+    years_pattern text;
 BEGIN
     is_intern := role IN ('internship','co_op')
         OR COALESCE(job_title,'') ~* '\y(intern|internship|co[ -]?op)\y'
@@ -22,6 +25,12 @@ BEGIN
 
     IF NOT is_intern AND COALESCE(job_title,'') ~* '\y(senior|sr[.]?|lead|staff|principal|architect|director|vp|head|manager|distinguished)\y' THEN
         RETURN 'senior';
+    END IF;
+
+    IF is_intern THEN
+        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\y()';
+    ELSE
+        years_pattern := '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)|(?:of|in)[ ]+([a-z0-9#+./-]+))';
     END IF;
 
     content := regexp_replace(COALESCE(description,''), '<h[1-6][^>]*>', E'\n# ', 'gi');
@@ -35,9 +44,11 @@ BEGIN
         END IF;
         IF preferred OR line ~* '\y(preferred|preferably|bonus|nice.to.have|not required)\y' THEN CONTINUE; END IF;
         line_years := NULL;
-        FOR matches IN SELECT regexp_matches(line,
-            '(?:(\yup[ ]+to\y|\yless[ ]+than\y|\yunder\y|\yat[ ]+most\y|\ymax(?:imum)?(?:[ ]+of)?\y)[ ]+)?([0-9]{1,2})[ ]*(?:[+]|\yplus\y|(?:[-–—]|\yto\y)[ ]*[0-9]{1,2})?[ ]*years?[''’]?[ ]+(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)|(?:of|in)[ ]+([a-z0-9#+./-]+))', 'gi') LOOP
-            IF matches[3] IS NOT NULL AND matches[3] ~* '^(university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate)$' THEN
+        FOR matches IN SELECT regexp_matches(line, years_pattern, 'gi') LOOP
+            IF matches[3] IS NOT NULL AND (
+                matches[3] ~* '^(university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate|post-secondary|postsecondary|post|program|diploma)$'
+                OR line ~* 'years?[''’]?[ ]+(?:of|in)[ ]+(?:post[- ]?secondary|(?:a|an|the)[ ]+[^.,;\n]{0,60}\y(?:degree|program|diploma|bachelor|master|phd|undergraduate|university|college|school|education|study|studies|coursework)\y)'
+            ) THEN
                 CONTINUE;
             END IF;
             matched_years := CASE WHEN matches[1] IS NOT NULL THEN 0 ELSE matches[2]::int END;

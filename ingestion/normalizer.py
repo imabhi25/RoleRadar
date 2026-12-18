@@ -711,6 +711,12 @@ _EXP_PREFERRED_LINE_RE = re.compile(
     r"\b(?:preferred|preferably|bonus|nice.to.have|not required)\b",
     re.IGNORECASE,
 )
+_EXP_INTERN_YEARS_RE = re.compile(
+    r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
+    r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
+    r"(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*experience\b()",
+    re.IGNORECASE,
+)
 _EXP_YEARS_RE = re.compile(
     r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
     r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
@@ -719,7 +725,11 @@ _EXP_YEARS_RE = re.compile(
     re.IGNORECASE,
 )
 _EXP_ACADEMIC_NOUN_RE = re.compile(
-    r"^(?:university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate)$",
+    r"^(?:university|college|school|education|study|studies|coursework|academic|degree|bachelor|master|phd|undergraduate|post-secondary|postsecondary|post|program|diploma)$",
+    re.IGNORECASE,
+)
+_EXP_SCHOOL_PHRASE_RE = re.compile(
+    r"years?['’]?[ ]+(?:of|in)[ ]+(?:post[- ]?secondary|(?:a|an|the)[ ]+[^.,;\n]{0,60}\b(?:degree|program|diploma|bachelor|master|phd|undergraduate|university|college|school|education|study|studies|coursework)\b)",
     re.IGNORECASE,
 )
 _EXP_MENTOR_RE = re.compile(
@@ -738,7 +748,7 @@ _EXP_CONSULTANT_TITLE_RE = re.compile(r"\b(?:consultant|specialist|advisor)\b", 
 _EXP_MID_TITLE_RE = re.compile(r"\b(?:mid[ -]?level|intermediate)\b", re.IGNORECASE)
 
 
-def extract_required_years(description: Optional[str]) -> Optional[int]:
+def extract_required_years(description: Optional[str], *, intern_only_experience: bool = False) -> Optional[int]:
     """
     Extracts the minimum required years of work experience from a job description,
     mirroring PostgreSQL jobber_experience_level (migration 019).
@@ -746,7 +756,10 @@ def extract_required_years(description: Optional[str]) -> Optional[int]:
     Ranges starting at 0 or 1 ("0-2 years", "1-2 years") and upper-bound phrasing
     ("up to 2 years", "less than 2 years", "under 2 years") return 0 or 1 so they
     remain eligible for entry-level classification. Preferred/company sections and
-    academic study durations ("2 years of university") are ignored.
+    academic/school durations ("2 years of university", "2 years of post-secondary
+    education", "2 years of a Computer Science degree", "2 years in a CS program")
+    are ignored. When intern_only_experience is True, only phrases explicitly about
+    experience (e.g. "2+ years of experience") are counted.
     """
     if not description:
         return None
@@ -754,6 +767,7 @@ def extract_required_years(description: Optional[str]) -> Optional[int]:
     content = re.sub(r"<(/(?:p|li|h[1-6])|br)[^>]*>", "\n", content, flags=re.IGNORECASE)
     content = re.sub(r"<[^>]*>", " ", content)
 
+    pattern = _EXP_INTERN_YEARS_RE if intern_only_experience else _EXP_YEARS_RE
     preferred = False
     required_years: Optional[int] = None
     for line in content.split("\n"):
@@ -764,9 +778,12 @@ def extract_required_years(description: Optional[str]) -> Optional[int]:
             continue
         line_years: Optional[int] = None
         has_or = bool(re.search(r"\bor\b", line, re.IGNORECASE))
-        for match in _EXP_YEARS_RE.finditer(line):
+        for match in pattern.finditer(line):
             skill_noun = match.group(3)
-            if skill_noun and _EXP_ACADEMIC_NOUN_RE.match(skill_noun):
+            if skill_noun and (
+                _EXP_ACADEMIC_NOUN_RE.match(skill_noun)
+                or _EXP_SCHOOL_PHRASE_RE.search(line)
+            ):
                 continue
             matched_years = 0 if match.group(1) is not None else int(match.group(2))
             if has_or:
@@ -798,7 +815,7 @@ def classify_experience_level(
     if not is_intern and _EXP_SENIOR_TITLE_RE.search(title_str):
         return "senior"
 
-    required_years = extract_required_years(description)
+    required_years = extract_required_years(description, intern_only_experience=is_intern)
     content = re.sub(r"<h[1-6][^>]*>", "\n# ", description or "", flags=re.IGNORECASE)
     content = re.sub(r"<(/(?:p|li|h[1-6])|br)[^>]*>", "\n", content, flags=re.IGNORECASE)
     content = re.sub(r"<[^>]*>", " ", content)
@@ -836,27 +853,29 @@ def classify_role_type(
 
     Evaluates primarily based on high-signal title evidence, using structured
     raw_job_type only when the title is silent. Description text is never used to
-    promote a role to early-career (full-time postings routinely mention internships),
-    but a description that requires 2+ years of experience prevents classifying a role
-    as internship, co_op, new_grad, or entry_level.
+    promote a role to early-career (full-time postings routinely mention internships).
+    Explicit Intern/Co-op titles always keep role_type 'internship'/'co_op', while
+    new_grad/entry_level titles whose description requires 2+ years of experience
+    fall through to 'full_time'.
     """
     if not title or not title.strip():
         return "unknown"
 
     title_clean = title.strip()
     raw_jt_lower = raw_job_type.lower() if raw_job_type else ""
+
+    # 1. Co-op (e.g. "Software Developer Co-op", "4 month co-op") — always keeps co_op role type
+    if CO_OP_REGEX.search(title_clean):
+        return "co_op"
+
+    # 2. Internship / student roles. Word boundary prevents "internal", "international".
+    if INTERNSHIP_REGEX.search(title_clean) or STUDENT_ROLE_REGEX.search(title_clean):
+        return "internship"
+
     required_years = extract_required_years(description)
     requires_experienced = required_years is not None and required_years >= 2
 
     if not requires_experienced:
-        # 1. Co-op (e.g. "Software Developer Co-op", "4 month co-op")
-        if CO_OP_REGEX.search(title_clean):
-            return "co_op"
-
-        # 2. Internship / student roles. Word boundary prevents "internal", "international".
-        if INTERNSHIP_REGEX.search(title_clean) or STUDENT_ROLE_REGEX.search(title_clean):
-            return "internship"
-
         # 3. New grad / campus hire / early career
         if NEW_GRAD_REGEX.search(title_clean):
             return "new_grad"
