@@ -36,6 +36,36 @@ def phenom_data(html):
         return None
 
 
+def shopify_role_browser(html):
+    """Read the careers board from Shopify's island hydration data, or None if the page predates it.
+
+    Since December 2026 shopify.com/careers ships a ``<script type="application/json" id="rmx-data">``
+    whose ``h`` map holds one entry per interactive island. The ``RoleBrowser`` island's
+    ``props.roles`` is the public board (id, title, href, location, locations, description).
+    Only that array is returned; the island's other props are ignored. A page that has the
+    island data but not exactly one well-formed board fails closed rather than guessing.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    script = soup.find("script", id="rmx-data", type="application/json")
+    if script is None:
+        return None
+    try:
+        data = json.loads(script.string or "")
+    except ValueError as err:
+        raise IngestionFetchError("Shopify island data is not valid JSON") from err
+    islands = data.get("h") if isinstance(data, dict) else None
+    if not isinstance(islands, dict):
+        raise IngestionFetchError("Shopify island data has no island map")
+    browsers = [i for i in islands.values() if isinstance(i, dict) and i.get("exportName") == "RoleBrowser"]
+    if len(browsers) != 1:
+        raise IngestionFetchError(f"Shopify careers page has {len(browsers)} RoleBrowser islands; expected 1")
+    props = browsers[0].get("props")
+    roles = props.get("roles") if isinstance(props, dict) else None
+    if not isinstance(roles, list):
+        raise IngestionFetchError("Shopify RoleBrowser island is missing the roles array")
+    return {"roles": roles}
+
+
 def shopify_loader(html, route):
     """Decode the public React Router reference table; retain only the requested loader.
 

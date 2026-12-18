@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from ingestion.base import BaseATSClient, FetchResult, RawJobPosting
-from ingestion.clients.careers_html import needs_detail, shopify_loader, source_date
+from ingestion.clients.careers_html import needs_detail, shopify_loader, shopify_role_browser, source_date
 from ingestion.http_client import IngestionFetchError
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,11 @@ class ShopifyClient(BaseATSClient):
     def fetch_jobs(self, company_name, identifier):
         if identifier != "shopify":
             raise ValueError("Invalid Shopify identifier")
-        loader = shopify_loader(self.http_client.get(ROOT).text, "($locale)/careers")
+        html = self.http_client.get(ROOT).text
+        # Current page: island hydration data. Older React Router pages remain supported as a fallback.
+        loader = shopify_role_browser(html)
+        if loader is None:
+            loader = shopify_loader(html, "($locale)/careers")
         if "roles" in loader:
             try:
                 xml = self.http_client.get(ROOT + "/feed.xml").text
