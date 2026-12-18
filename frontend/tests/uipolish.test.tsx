@@ -253,6 +253,25 @@ describe('Combined location and country control, Early-Career Canada by default'
     expect(screen.getByRole('button', { name: /Early-Career Canada/i })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('the default view asks for 120 days; All Roles goes back to 30, and a narrower date survives the switch', async () => {
+    mockApi();
+    window.history.replaceState(null, '', '/jobs');
+    render(<App />);
+    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['Canada'], freshness: '120d' })));
+    expect(screen.getByRole('combobox', { name: 'Date posted' })).toHaveValue('120d');
+    expect(screen.getByTestId('landing-scope-indicator')).toHaveTextContent('from the last 120 days');
+
+    await userEvent.click(screen.getByRole('button', { name: 'All Roles' }));
+    await waitFor(() => expect(lastQuery().country).toBeUndefined());
+    expect(lastQuery().freshness).toBeUndefined();
+    expect(window.location.search).toBe('?view=all');
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Date posted' }), 'week');
+    await waitFor(() => expect(lastQuery().freshness).toBe('week'));
+    await userEvent.click(screen.getByRole('button', { name: 'Early-Career Canada' }));
+    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['Canada'], freshness: 'week' })));
+  });
+
   it('Reset filters from All Roles also returns to the default view', async () => {
     mockApi();
     window.history.replaceState(null, '', '/jobs?view=all&workplace=remote');

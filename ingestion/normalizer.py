@@ -721,7 +721,7 @@ _EXP_YEARS_RE = re.compile(
     r"(?:(\bup[ ]+to\b|\bless[ ]+than\b|\bunder\b|\bat[ ]+most\b|\bmax(?:imum)?(?:[ ]+of)?\b)[ ]+)?"
     r"([0-9]{1,2})[ ]*(?:[+]|\bplus\b|(?:[-–—]|\bto\b)[ ]*[0-9]{1,2})?[ ]*years?['’]?[ ]+"
     r"(?:(?:(?:of|in)[ ]+)?(?:(?:relevant|professional|industry|hands.on|practical|full.time|post.college|commercial|production|technical|software|backend|frontend|full.?stack|mobile|cloud|data|devops|security|systems|platform|application|web|engineering|development|work)[ ]+)*(?:experience|develop[a-z]*|build[a-z]*|working|design[a-z]*|program[a-z]*|shipping|architect[a-z]*|maintain[a-z]*)"
-    r"|(?:of|in)[ ]+[a-z0-9#+./-]+)",
+    r"|(?:of|in)[ ]+(?!age(?![a-z0-9_-]))[a-z0-9#+./-]+)",  # "18 years of age" is not experience
     re.IGNORECASE,
 )
 _EXP_MENTOR_RE = re.compile(
@@ -743,7 +743,7 @@ _EXP_MID_TITLE_RE = re.compile(r"\b(?:mid[ -]?level|intermediate)\b", re.IGNOREC
 def extract_required_years(description: Optional[str], *, intern_only_experience: bool = False) -> Optional[int]:
     """
     Extracts the minimum required years of work experience from a job description,
-    mirroring PostgreSQL jobber_experience_level (migration 019).
+    mirroring PostgreSQL jobber_experience_level (migration 020).
 
     Ranges starting at 0 or 1 ("0-2 years", "1-2 years") and upper-bound phrasing
     ("up to 2 years", "less than 2 years", "under 2 years") return 0 or 1 so they
@@ -788,7 +788,7 @@ def classify_experience_level(
 ) -> str:
     """
     Classifies seniority into 'internship', 'entry', 'mid', 'senior', or 'unknown'.
-    Mirrors PostgreSQL jobber_experience_level(title, role_type, description) (migration 019).
+    Mirrors PostgreSQL jobber_experience_level(title, role_type, description) (migration 020).
     """
     title_str = title or ""
     role_str = role_type or ""

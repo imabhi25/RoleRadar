@@ -8,6 +8,8 @@ export interface ParsedUrlState {
 
 export const EARLY_CAREER_CANADA_COUNTRY = ["Canada"] as const;
 export const EARLY_CAREER_CANADA_EXPERIENCE = ["internship", "entry"] as const;
+/** Campus and new-grad postings stay open for months, so this view looks back 120 days instead of the usual 30. */
+export const EARLY_CAREER_CANADA_FRESHNESS = "120d" as const;
 
 export function isEarlyCareerCanadaFilters(filters: SelectedFilters): boolean {
   const exp = filters.experience_level ?? [];
@@ -52,7 +54,7 @@ function isPlainDefaultEarlyCareerCanada(filters: SelectedFilters): boolean {
     filters.workplace_type.length === 0 &&
     !filters.min_compensation &&
     (!filters.sponsorship || filters.sponsorship === "all") &&
-    filters.freshness === "recent"
+    filters.freshness === EARLY_CAREER_CANADA_FRESHNESS
   );
 }
 
@@ -198,8 +200,8 @@ export function parseUrlSearch(search: string, pathname = ""): ParsedUrlState {
   // Date / Freshness
   const rawDate = (params.get("date") || "").trim().toLowerCase();
   // The default (and any unknown/legacy value such as "all") is the public 30-day window ("30d" is that same window).
-  const freshness: SelectedFilters["freshness"] =
-    rawDate === "today" || rawDate === "week" || rawDate === "14d"
+  let freshness: SelectedFilters["freshness"] =
+    rawDate === "today" || rawDate === "week" || rawDate === "14d" || rawDate === "120d"
       ? rawDate
       : rawDate === "7d"
       ? "week"
@@ -293,6 +295,8 @@ export function parseUrlSearch(search: string, pathname = ""): ParsedUrlState {
   if (!explicitAll && !hasAnyFilter) {
     countryList = [...EARLY_CAREER_CANADA_COUNTRY];
     expList.push(...EARLY_CAREER_CANADA_EXPERIENCE);
+    // An explicit 30-day link keeps its 30 days.
+    if (rawDate !== "30d" && rawDate !== "recent") freshness = EARLY_CAREER_CANADA_FRESHNESS;
   }
 
   const filters: SelectedFilters = {
@@ -391,7 +395,7 @@ export function serializeUrlSearch(filters: SelectedFilters, page: number, jobId
     }
   }
 
-  if (filters.freshness && filters.freshness !== "recent") {
+  if (!omitDefaultEarlyCareer && filters.freshness && filters.freshness !== "recent") {
     params.set("date", filters.freshness);
   }
 

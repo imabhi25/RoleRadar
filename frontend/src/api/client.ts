@@ -130,7 +130,7 @@ export interface JobQueryParams {
   compensation_currency?: string | null;
   sponsorship?: "all" | "available" | "not_required" | string;
   term?: string | string[];
-  freshness?: "recent" | "today" | "week" | "14d" | string;
+  freshness?: "recent" | "today" | "week" | "14d" | "120d" | string;
 }
 
 
