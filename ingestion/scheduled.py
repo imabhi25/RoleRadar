@@ -1,4 +1,5 @@
 """Production batch policy. Single-company replays retain the CLI's strict exit status."""
+import argparse
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -6,10 +7,30 @@ from html import escape
 import json
 import logging
 import os
+import sys
 
 from api.database import get_db_connection
 from ingestion.cli import load_target_companies
 from ingestion.pipeline import sync_company
+
+
+SCOPES = ("all", "workday", "non-workday")
+
+
+def scoped_targets(targets, scope):
+    """Restrict a run to Workday employers, everything else, or all of them.
+
+    The scope decides which employers the run syncs and is accountable for: staleness and
+    breaches are judged only over these, so a Workday-only run does not alert on other
+    providers and vice versa.
+    """
+    if scope == "all":
+        return list(targets)
+    if scope == "workday":
+        return [t for t in targets if t["ats"] == "workday"]
+    if scope == "non-workday":
+        return [t for t in targets if t["ats"] != "workday"]
+    raise ValueError(f"Unknown scope {scope!r}; expected one of {', '.join(SCOPES)}")
 
 
 def scheduled_targets(targets, run_number):
@@ -57,8 +78,20 @@ def assess(targets, results, successes, now, known_degraded=()):
     return breaches, warnings, stale
 
 
-def main():
-    targets = load_target_companies()
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description="Scheduled production ingestion batch.")
+    parser.add_argument(
+        "--scope", choices=SCOPES, default="all",
+        help="Employers this run syncs and alerts on: all (default), workday, or non-workday. "
+             "Workday employers rotate a third per run in every scope that includes them.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=()):
+    # argv defaults to no arguments (scope "all") so direct calls never read the caller's sys.argv.
+    scope = parse_args(list(argv)).scope
+    targets = scoped_targets(load_target_companies(), scope)
     due = scheduled_targets(targets, int(os.environ["GITHUB_RUN_NUMBER"]))
     results = []
     for target in due:
@@ -75,7 +108,7 @@ def main():
     if output := os.getenv("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as out:
             print("breaches=" + json.dumps(sorted(breaches)), file=out)
-    lines = [f"Employers due: {len(due)}/{len(targets)}. Outcomes: {dict(Counter(r['status'] for r in results))}."]
+    lines = [f"Scope: {scope}. Employers due: {len(due)}/{len(targets)}. Outcomes: {dict(Counter(r['status'] for r in results))}."]
     for result in results:
         if result["status"] != "success":
             reason = " ".join((result.get("error_message") or "Unknown failure").splitlines())
@@ -92,4 +125,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
