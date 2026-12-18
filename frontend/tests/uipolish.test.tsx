@@ -237,15 +237,30 @@ describe('Combined location and country control, Early-Career Canada by default'
     expect(screen.getByRole('combobox', { name: 'Location' })).toBeInTheDocument();
   });
 
-  it('Reset filters returns to all countries, not Canada', async () => {
+  it('Reset filters returns to the default Early-Career Canada view, the same as the logo', async () => {
     mockApi();
-    window.history.replaceState(null, '', '/jobs?country=Canada&role=internship');
+    window.history.replaceState(null, '', '/jobs?country=United+States&role=internship&sort=newest');
     render(<App />);
-    await screen.findByRole('combobox', { name: 'Location' });
+    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['United States'] })));
     await userEvent.click(screen.getAllByRole('button', { name: /reset/i })[0]);
-    await screen.findByRole('combobox', { name: 'Location' });
-    expect(window.location.search).toBe('?view=all');
-    expect(lastQuery().country).toBeUndefined();
+    await waitFor(() =>
+      expect(lastQuery()).toEqual(
+        expect.objectContaining({ country: ['Canada'], experience_level: ['internship', 'entry'] })
+      )
+    );
+    expect(lastQuery().role_type).toBeUndefined();
+    expect(window.location.search).toBe('');
+    expect(screen.getByRole('button', { name: /Early-Career Canada/i })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('Reset filters from All Roles also returns to the default view', async () => {
+    mockApi();
+    window.history.replaceState(null, '', '/jobs?view=all&workplace=remote');
+    render(<App />);
+    await waitFor(() => expect(lastQuery().country).toBeUndefined());
+    await userEvent.click(screen.getAllByRole('button', { name: /reset/i })[0]);
+    await waitFor(() => expect(lastQuery().country).toEqual(['Canada']));
+    expect(window.location.search).toBe('');
   });
 
   it('a direct job link without a country uses the default Early-Career Canada list; with view=all it keeps global; with a country it keeps that scope', async () => {

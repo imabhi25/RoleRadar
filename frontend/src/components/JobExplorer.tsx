@@ -15,7 +15,7 @@ import { useSplitView } from "../hooks/useMediaQuery";
 import { resolveSkillFilter } from "../utils/skills";
 import { SlowLoadHint } from "./SlowLoadHint";
 import { checkJobLiveness, knownGoneJobIds } from "../utils/jobLiveness";
-import { isEarlyCareerCanadaFilters, isPlainAllRolesFilters } from "../utils/urlState";
+import { isEarlyCareerCanadaFilters, isPlainAllRolesFilters, parseUrlSearch } from "../utils/urlState";
 
 const PAGE_SIZE = 20;
 const SORT_OPTIONS = [
@@ -457,22 +457,9 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     onFiltersChange(newFilters, 1, isDiscrete);
   };
 
+  // Reset returns to the default landing view (Early-Career Canada), the same as the logo.
   const handleResetFilters = () => {
-    const emptyFilters: SelectedFilters = {
-      search: "",
-      country: [],
-      location: [],
-      company: "",
-      skill: "",
-      workplace_type: [],
-      role_type: [],
-      experience_level: [],
-      min_compensation: null,
-      sponsorship: "all",
-      term: [],
-      freshness: "recent",
-    };
-    onFiltersChange(emptyFilters, 1, true);
+    onFiltersChange(parseUrlSearch("").filters, 1, true);
   };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -741,7 +728,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
               <div className="state-container empty-state" role="status">
                 <h3 className="empty-title">No jobs match your current filters</h3>
                 <p className="empty-message">
-                  Try adjusting your search terms, removing filters, or resetting to browse all openings.
+                  Try adjusting your search terms or removing filters, or reset to the Early-Career Canada view.
                 </p>
                 <button onClick={handleResetFilters} className="retry-button">
                   Reset filters
