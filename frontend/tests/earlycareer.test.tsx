@@ -16,7 +16,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('Canada-first early-career filters', () => {
   it('defaults to the recommended (Canada-first) sort and keeps the URL clean', () => {
     expect(parseUrlSearch('').filters.sort).toBe('recommended');
-    expect(serializeUrlSearch(base, 1)).toBe('');
+    expect(serializeUrlSearch({ ...base, country: ['Canada'], experience_level: ['internship', 'entry'] }, 1)).toBe('');
+    expect(serializeUrlSearch(base, 1)).toBe('?view=all');
     expect(serializeUrlSearch({ ...base, sort: 'newest' }, 1)).toBe('?sort=newest');
     expect(parseUrlSearch('?sort=newest').filters.sort).toBe('newest');
   });

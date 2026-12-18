@@ -6,6 +6,56 @@ export interface ParsedUrlState {
   jobId: string | null;
 }
 
+export const EARLY_CAREER_CANADA_COUNTRY = ["Canada"] as const;
+export const EARLY_CAREER_CANADA_EXPERIENCE = ["internship", "entry"] as const;
+
+export function isEarlyCareerCanadaFilters(filters: SelectedFilters): boolean {
+  const exp = filters.experience_level ?? [];
+  return (
+    filters.country.length === 1 &&
+    filters.country[0] === "Canada" &&
+    (filters.location?.length ?? 0) === 0 &&
+    filters.role_type.length === 0 &&
+    filters.term.length === 0 &&
+    exp.length === 2 &&
+    exp.includes("internship") &&
+    exp.includes("entry")
+  );
+}
+
+export function isPlainAllRolesFilters(filters: SelectedFilters): boolean {
+  const exp = filters.experience_level ?? [];
+  return (
+    (!filters.sort || filters.sort === "recommended") &&
+    !filters.search.trim() &&
+    filters.country.length === 0 &&
+    (filters.location?.length ?? 0) === 0 &&
+    !filters.company.trim() &&
+    !filters.skill.trim() &&
+    filters.workplace_type.length === 0 &&
+    filters.role_type.length === 0 &&
+    exp.length === 0 &&
+    !filters.min_compensation &&
+    (!filters.sponsorship || filters.sponsorship === "all") &&
+    filters.term.length === 0 &&
+    filters.freshness === "recent"
+  );
+}
+
+function isPlainDefaultEarlyCareerCanada(filters: SelectedFilters): boolean {
+  return (
+    isEarlyCareerCanadaFilters(filters) &&
+    (!filters.sort || filters.sort === "recommended") &&
+    !filters.search.trim() &&
+    !filters.company.trim() &&
+    !filters.skill.trim() &&
+    filters.workplace_type.length === 0 &&
+    !filters.min_compensation &&
+    (!filters.sponsorship || filters.sponsorship === "all") &&
+    filters.freshness === "recent"
+  );
+}
+
 const CANONICAL_COUNTRIES: Record<string, string> = {
   "united states": "United States",
   "united_states": "United States",
@@ -101,6 +151,7 @@ export function parseUrlSearch(search: string, pathname = ""): ParsedUrlState {
   // Country: absent/invalid/"all"/both countries = no country filter (all countries); otherwise the single selected country.
   const rawCountry = params.get("country") || "";
   let countryList: string[] = [];
+  let hadMultipleCountries = false;
   rawCountry.split(",").forEach((item) => {
     const clean = item.trim().toLowerCase();
     const canonical = CANONICAL_COUNTRIES[clean];
@@ -108,7 +159,10 @@ export function parseUrlSearch(search: string, pathname = ""): ParsedUrlState {
       countryList.push(canonical);
     }
   });
-  if (countryList.length > 1) countryList = [];
+  if (countryList.length > 1) {
+    countryList = [];
+    hadMultipleCountries = true;
+  }
 
   // Role
   const rawRole = params.get("role") || "";
@@ -208,12 +262,45 @@ export function parseUrlSearch(search: string, pathname = ""): ParsedUrlState {
   const sponsorship: SelectedFilters["sponsorship"] =
     rawSponsorship === "available" || rawSponsorship === "not_required" ? rawSponsorship : "all";
 
+  const rawView = (params.get("view") || "").trim().toLowerCase();
+  const explicitAll =
+    rawView === "all" ||
+    rawCountry.trim().toLowerCase() === "all" ||
+    hadMultipleCountries;
+
+  const sort = (["recommended", "newest", "oldest", "company", "title"].includes(params.get("sort") || "")
+    ? params.get("sort")
+    : "recommended") as SelectedFilters["sort"];
+  const searchQuery = (params.get("q") || params.get("search") || "").trim();
+  const companyFilter = (params.get("company") || "").trim();
+
+  const hasAnyFilter =
+    countryList.length > 0 ||
+    locationList.length > 0 ||
+    roleList.length > 0 ||
+    termList.length > 0 ||
+    workplaceList.length > 0 ||
+    expList.length > 0 ||
+    Boolean(canonicalSkill) ||
+    Boolean(companyFilter) ||
+    Boolean(searchQuery) ||
+    minCompensation !== null ||
+    sponsorship !== "all" ||
+    freshness !== "recent" ||
+    sort !== "recommended";
+
+  // Early-Career Canada is the default landing view when no explicit filter or ?view=all is present.
+  if (!explicitAll && !hasAnyFilter) {
+    countryList = [...EARLY_CAREER_CANADA_COUNTRY];
+    expList.push(...EARLY_CAREER_CANADA_EXPERIENCE);
+  }
+
   const filters: SelectedFilters = {
-    sort: (["recommended", "newest", "oldest", "company", "title"].includes(params.get("sort") || "") ? params.get("sort") : "recommended") as SelectedFilters["sort"],
-    search: (params.get("q") || params.get("search") || "").trim(),
+    sort,
+    search: searchQuery,
     country: countryList,
     location: locationList,
-    company: (params.get("company") || "").trim(),
+    company: companyFilter,
     skill: canonicalSkill,
     workplace_type: workplaceList,
     role_type: roleList,
@@ -264,7 +351,9 @@ export function serializeUrlSearch(filters: SelectedFilters, page: number, jobId
     }
   }
 
-  if (filters.experience_level && filters.experience_level.length > 0) {
+  const omitDefaultEarlyCareer = isPlainDefaultEarlyCareerCanada(filters);
+
+  if (!omitDefaultEarlyCareer && filters.experience_level && filters.experience_level.length > 0) {
     const canonicalExp = Array.from(
       new Set(filters.experience_level.map((e) => e.trim().toLowerCase()).filter(Boolean))
     );
@@ -306,7 +395,8 @@ export function serializeUrlSearch(filters: SelectedFilters, page: number, jobId
     params.set("date", filters.freshness);
   }
 
-  // All countries is the default and stays out of the URL; only an explicit single country is serialized.
+  // Early-Career Canada is the default and stays out of the URL when no extra filters are set;
+  // plain All Roles uses ?view=all so reloading or sharing preserves the All Roles view.
   const canonicalCountries = Array.from(
     new Set(
       (filters.country || [])
@@ -314,7 +404,11 @@ export function serializeUrlSearch(filters: SelectedFilters, page: number, jobId
         .filter((c) => c === "United States" || c === "Canada")
     )
   );
-  if (canonicalCountries.length === 1) params.set("country", canonicalCountries[0]);
+  if (!omitDefaultEarlyCareer && canonicalCountries.length === 1) {
+    params.set("country", canonicalCountries[0]);
+  } else if (isPlainAllRolesFilters(filters)) {
+    params.set("view", "all");
+  }
 
   if (filters.workplace_type && filters.workplace_type.length > 0) {
     const canonicalWorkplaces = Array.from(

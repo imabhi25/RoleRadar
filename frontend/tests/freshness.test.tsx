@@ -17,7 +17,8 @@ describe('30-day public window in the UI', () => {
     for (const search of ['', '?date=all', '?date=garbage', '?date=recent']) {
       expect(parseUrlSearch(search).filters.freshness).toBe('recent');
     }
-    expect(serializeUrlSearch(base, 1)).toBe('');
+    expect(serializeUrlSearch({ ...base, country: ['Canada'], experience_level: ['internship', 'entry'] }, 1)).toBe('');
+    expect(serializeUrlSearch(base, 1)).toBe('?view=all');
   });
 
   it('round-trips the narrower windows', () => {

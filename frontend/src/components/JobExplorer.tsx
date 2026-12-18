@@ -15,6 +15,7 @@ import { useSplitView } from "../hooks/useMediaQuery";
 import { resolveSkillFilter } from "../utils/skills";
 import { SlowLoadHint } from "./SlowLoadHint";
 import { checkJobLiveness, knownGoneJobIds } from "../utils/jobLiveness";
+import { isEarlyCareerCanadaFilters, isPlainAllRolesFilters, parseUrlSearch } from "../utils/urlState";
 
 const PAGE_SIZE = 20;
 const SORT_OPTIONS = [
@@ -63,6 +64,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
   const [goneIds, setGoneIds] = useState<Set<string>>(() => knownGoneJobIds());
   const jobs = useMemo(() => fetchedJobs.filter((job) => !goneIds.has(job.job_id)), [fetchedJobs, goneIds]);
   const [total, setTotal] = useState<number>(0);
+  const [earlyCareerCount, setEarlyCareerCount] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [draftSearch, setDraftSearch] = useState(filters.search);
   const searchPending = draftSearch.trim() !== filters.search.trim();
@@ -222,6 +224,16 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
 
   const offset = Math.max(0, (page - 1) * PAGE_SIZE);
 
+  const isBaseEarlyCareerCanada =
+    isEarlyCareerCanadaFilters(filters) &&
+    !filters.search.trim() &&
+    !filters.company.trim() &&
+    !filters.skill.trim() &&
+    filters.workplace_type.length === 0 &&
+    !filters.min_compensation &&
+    (!filters.sponsorship || filters.sponsorship === "all") &&
+    filters.freshness === "recent";
+
   // Fetch jobs based on current filters and pagination offset
   const fetchJobs = useCallback(async () => {
     // 1. Cancel previous in-flight jobs request before initiating a new one
@@ -268,6 +280,9 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
       if (!controller.signal.aborted) {
         setJobs(response.jobs);
         setTotal(response.total);
+        if (isBaseEarlyCareerCanada) {
+          setEarlyCareerCount(response.total);
+        }
         setResultsFor({ filters, page });
         setLoading(false);
 
@@ -307,7 +322,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
       );
       setLoading(false);
     }
-  }, [offset, page, filters, onFiltersChange]);
+  }, [offset, page, filters, onFiltersChange, isBaseEarlyCareerCanada]);
 
   // Normalise or drop a skill filter once the offered skills are known (replaces the URL entry; no history step).
   useEffect(() => {
@@ -442,22 +457,9 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     onFiltersChange(newFilters, 1, isDiscrete);
   };
 
+  // Reset returns to the default landing view (Early-Career Canada), the same as the logo.
   const handleResetFilters = () => {
-    const emptyFilters: SelectedFilters = {
-      search: "",
-      country: [],
-      location: [],
-      company: "",
-      skill: "",
-      workplace_type: [],
-      role_type: [],
-      experience_level: [],
-      min_compensation: null,
-      sponsorship: "all",
-      term: [],
-      freshness: "recent",
-    };
-    onFiltersChange(emptyFilters, 1, true);
+    onFiltersChange(parseUrlSearch("").filters, 1, true);
   };
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -486,22 +488,18 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
   const preferredLocations =
     filters.location && filters.location.length > 0 ? filters.location : undefined;
 
-  const expLevels = filters.experience_level ?? [];
-  const isEarlyCareerCanada =
-    filters.country.length === 1 &&
-    filters.country[0] === "Canada" &&
-    (filters.location?.length ?? 0) === 0 &&
-    filters.role_type.length === 0 &&
-    filters.term.length === 0 &&
-    expLevels.length === 2 &&
-    expLevels.includes("internship") &&
-    expLevels.includes("entry");
-  const isAllRoles =
-    filters.country.length === 0 &&
-    (filters.location?.length ?? 0) === 0 &&
-    filters.role_type.length === 0 &&
-    filters.term.length === 0 &&
-    expLevels.length === 0;
+  const isEarlyCareerCanada = isEarlyCareerCanadaFilters(filters);
+  const isAllRoles = isPlainAllRolesFilters({
+    ...filters,
+    sort: "recommended",
+    search: "",
+    company: "",
+    skill: "",
+    workplace_type: [],
+    min_compensation: null,
+    sponsorship: "all",
+    freshness: "recent",
+  });
   const activeSortLabel = SORT_OPTIONS.find((o) => o.value === (filters.sort || "recommended"))?.label ?? "Recommended (Canada-first)";
   const landingScopeText = isEarlyCareerCanada
     ? (!filters.sort || filters.sort === "recommended"
@@ -549,11 +547,24 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
     );
   };
 
+  const displayedEarlyCareerCount =
+    isBaseEarlyCareerCanada && !resultsPending && !error && !searchBlocked ? total : earlyCareerCount;
+
   return (
     <div className={`job-explorer-container${isSplit ? " split-capable" : ""}${showPane ? " is-split" : ""}`}>
       <div className="canada-focus-bar" aria-label="Role view and ranking">
         <div className="canada-focus-copy">
-          <span className="canada-focus-title">Canada-first for students &amp; new grads</span>
+          <div className="canada-focus-heading">
+            <span className="canada-focus-title">Canada-first for students &amp; new grads</span>
+            {isBaseEarlyCareerCanada && resultsPending && earlyCareerCount === null ? (
+              <span className="placeholder-line canada-focus-count-skeleton" aria-hidden="true" />
+            ) : displayedEarlyCareerCount !== null ? (
+              <span className="canada-focus-count" data-testid="early-career-count">
+                {displayedEarlyCareerCount.toLocaleString()}{" "}
+                {displayedEarlyCareerCount === 1 ? "early-career Canada job" : "early-career Canada jobs"}
+              </span>
+            ) : null}
+          </div>
           <span className="canada-focus-detail" data-testid="landing-scope-indicator">
             {landingScopeText}
           </span>
@@ -657,9 +668,26 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
           {/* Job List Container */}
           <div className="job-list-container" aria-busy={resultsPending} style={{ position: 'relative' }}>
             {resultsPending && (
-              <div className="state-container loading-state" style={{ minHeight: '300px' }}>
-                <div className="spinner" />
-                <p>Loading jobs...</p>
+              <div className="jobs-skeleton-wrap">
+                <div
+                  className="jobs-grid jobs-skeleton-list"
+                  role="status"
+                  aria-label="Loading jobs"
+                  data-testid="job-list-skeleton"
+                >
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <div key={index} className="job-card job-card-skeleton" aria-hidden="true">
+                      <div className="job-card-inner">
+                        <div className="skeleton-logo" />
+                        <div className="job-card-content">
+                          <span className="placeholder-line skeleton-title" />
+                          <span className="placeholder-line skeleton-company" />
+                          <span className="placeholder-line skeleton-meta" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
                 <SlowLoadHint />
               </div>
             )}
@@ -700,7 +728,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
               <div className="state-container empty-state" role="status">
                 <h3 className="empty-title">No jobs match your current filters</h3>
                 <p className="empty-message">
-                  Try adjusting your search terms, removing filters, or resetting to browse all openings.
+                  Try adjusting your search terms or removing filters, or reset to the Early-Career Canada view.
                 </p>
                 <button onClick={handleResetFilters} className="retry-button">
                   Reset filters
