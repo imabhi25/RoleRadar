@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SourceStatusNote } from '../src/components/SourceStatusNote';
+import StatsView from '../src/components/StatsView';
 import { apiClient, type SourceStatus } from '../src/api/client';
 
 const source = (over: Partial<SourceStatus>): SourceStatus => ({
@@ -17,7 +19,7 @@ describe('per-source refresh status', () => {
       source({}),
       source({ source_name: 'workday', status: 'degraded', companies_degraded: 2, last_success_at: '2026-11-25T12:00:00Z' }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByTestId('source-degraded')).toHaveTextContent(/2 employers could not be fully refreshed.*workday/);
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'degraded');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
@@ -39,7 +41,7 @@ describe('per-source refresh status', () => {
       source({ source_name: 'shopify', last_success_at: '2026-11-24T12:00:00Z' }),
       source({ source_name: 'greenhouse', last_success_at: null }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByText('No successful refresh in the last 24 hours for shopify, greenhouse.')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'stale');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
@@ -55,7 +57,7 @@ describe('per-source refresh status', () => {
       source({ source_name: 'lever' }),
       source({ source_name: 'workday' }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByText('All sources healthy')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'healthy');
     expect(screen.getByTestId('source-pill-lever')).toHaveTextContent('Lever · Healthy');
@@ -66,18 +68,18 @@ describe('per-source refresh status', () => {
     vi.spyOn(apiClient, 'getSourceStatus').mockResolvedValue([
       source({ source_name: 'workday', status: 'degraded', companies_degraded: 3, last_success_at: '2026-11-24T10:00:00Z' }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByTestId('source-pill-workday')).toHaveTextContent('Workday · Degraded & stale');
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'degraded');
   });
 
   it('shows when no refresh has been recorded or the status endpoint is unavailable', async () => {
     const getStatus = vi.spyOn(apiClient, 'getSourceStatus').mockResolvedValue([]);
-    const { rerender } = render(<SourceStatusNote />);
+    const { rerender } = render(<SourceStatusNote variant="full" />);
     expect(await screen.findByText('No successful source refresh recorded yet.')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'unavailable');
     getStatus.mockRejectedValue(new Error('500'));
-    rerender(<SourceStatusNote key="again" />);
+    rerender(<SourceStatusNote variant="full" key="again" />);
     expect(await screen.findByText('Source refresh status unavailable.')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'unavailable');
   });
@@ -93,7 +95,7 @@ describe('per-source refresh status', () => {
         freshness_slo_hours: 24,
       }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByRole('status')).toHaveAttribute('data-status', 'stale');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
     expect(screen.queryByText('All sources healthy')).not.toBeInTheDocument();
@@ -110,7 +112,7 @@ describe('per-source refresh status', () => {
         freshness_slo_hours: 6,
       }),
     ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByTestId('source-stale')).toHaveTextContent(
       'No successful refresh in the last 6 hours for greenhouse.'
     );
@@ -127,7 +129,7 @@ describe('per-source refresh status', () => {
         oldest_success_at: null,
       }),
     ]);
-    const { rerender } = render(<SourceStatusNote />);
+    const { rerender } = render(<SourceStatusNote variant="full" />);
     expect(await screen.findByRole('status')).toHaveAttribute('data-status', 'degraded');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
     expect(screen.getByTestId('source-pill-workday')).toHaveTextContent('Workday · Degraded & stale');
@@ -142,7 +144,7 @@ describe('per-source refresh status', () => {
         oldest_success_at: null,
       }),
     ]);
-    rerender(<SourceStatusNote key="stale-null" />);
+    rerender(<SourceStatusNote variant="full" key="stale-null" />);
     expect(await screen.findByRole('status')).toHaveAttribute('data-status', 'stale');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
     expect(screen.getByTestId('source-pill-workday')).toHaveTextContent('Workday · 4 stale');
@@ -160,7 +162,7 @@ describe('per-source refresh status', () => {
           oldest_success_at: '2026-11-24T09:00:00Z',
         }),
       ]);
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     expect(await screen.findByText('All sources healthy')).toBeInTheDocument();
     expect(getStatus).toHaveBeenCalledTimes(1);
 
@@ -185,7 +187,7 @@ describe('per-source refresh status', () => {
       }),
     ]);
 
-    render(<SourceStatusNote />);
+    render(<SourceStatusNote variant="full" />);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
@@ -197,5 +199,47 @@ describe('per-source refresh status', () => {
     });
     expect(screen.getByRole('status')).toHaveAttribute('data-status', 'stale');
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
+  });
+
+  it('defaults to a one-line compact status that hides Partial source freshness until expanded', async () => {
+    vi.useRealTimers();
+    const now = Date.now();
+    const oneHourAgo = new Date(now - 60 * 60 * 1000).toISOString();
+    const twoDaysAgo = new Date(now - 48 * 60 * 60 * 1000).toISOString();
+    vi.spyOn(apiClient, 'getSourceStatus').mockResolvedValue([
+      source({ source_name: 'lever', last_success_at: oneHourAgo }),
+      source({ source_name: 'workday', status: 'degraded', companies_degraded: 2, last_success_at: twoDaysAgo }),
+      source({ source_name: 'shopify', last_success_at: twoDaysAgo }),
+    ]);
+
+    render(<SourceStatusNote />);
+    const toggle = await screen.findByRole('button', { name: /Updated 1 hour ago · 2 sources delayed/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Partial source freshness')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('source-status-list')).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('source-status-list')).toBeInTheDocument();
+    expect(screen.getByTestId('source-pill-workday')).toHaveTextContent('Workday · Degraded & stale');
+    expect(screen.getByTestId('source-degraded')).toHaveTextContent(/2 employers/);
+  });
+
+  it('renders full source health details directly on the Stats page', async () => {
+    vi.spyOn(apiClient, 'getSourceStatus').mockResolvedValue([
+      source({ source_name: 'lever' }),
+      source({ source_name: 'workday', status: 'degraded', companies_degraded: 2, last_success_at: '2026-11-25T12:00:00Z' }),
+    ]);
+    vi.spyOn(apiClient, 'getOverview').mockResolvedValue({ total_postings: 10, total_companies: 2, total_locations: 3, total_skills: 5 });
+    vi.spyOn(apiClient, 'getCountries').mockResolvedValue([]);
+    vi.spyOn(apiClient, 'getSkills').mockResolvedValue([]);
+    vi.spyOn(apiClient, 'getRoleStats').mockResolvedValue([]);
+    vi.spyOn(apiClient, 'getWorkplaceStats').mockResolvedValue([]);
+    vi.spyOn(apiClient, 'getCompanyStats').mockResolvedValue([]);
+
+    render(<StatsView onBackToJobs={() => {}} onSkillClick={() => {}} />);
+    expect(await screen.findByText('Partial source freshness')).toBeInTheDocument();
+    expect(screen.getByTestId('source-status-list')).toBeInTheDocument();
+    expect(screen.getByTestId('source-degraded')).toBeInTheDocument();
   });
 });

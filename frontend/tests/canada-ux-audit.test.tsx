@@ -276,7 +276,7 @@ describe("Multi-location card location priority", () => {
 });
 
 describe("Canada early-career landing view and toggle", () => {
-  it("communicates Canada-first students & new grads pitch and allows toggling between Early-Career Canada and All Roles", async () => {
+  it("defaults to Early-Career Canada, shows its job count at the top, and allows toggling to All Roles", async () => {
     mockAppApis([multiLocationJob]);
     window.history.replaceState(null, "", "/jobs");
     render(<App />);
@@ -284,35 +284,26 @@ describe("Canada early-career landing view and toggle", () => {
     await screen.findByRole("button", { name: /View details for Software Engineer/ });
 
     expect(screen.getByText(/Canada-first for students & new grads/i)).toBeInTheDocument();
+    expect(screen.getByTestId("early-career-count")).toHaveTextContent("1 early-career Canada job");
     expect(screen.getByTestId("landing-scope-indicator")).toHaveTextContent(
-      /All roles · Ranked Canada-first by freshness/i
+      /Showing Canadian internships, co-ops & entry-level roles/i
     );
     expect(screen.getByRole("combobox", { name: "Sort jobs" })).toHaveDisplayValue(
       "Recommended (Canada-first)"
     );
+    expect(apiClient.getJobs).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        country: ["Canada"],
+        experience_level: ["internship", "entry"],
+      }),
+      expect.any(AbortSignal)
+    );
 
     const earlyBtn = screen.getByRole("button", { name: "Early-Career Canada" });
     const allBtn = screen.getByRole("button", { name: "All Roles" });
-    expect(allBtn).toHaveAttribute("aria-pressed", "true");
-    expect(earlyBtn).toHaveAttribute("aria-pressed", "false");
-
-    await userEvent.click(earlyBtn);
-    await waitFor(() =>
-      expect(apiClient.getJobs).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          country: ["Canada"],
-          experience_level: ["internship", "entry"],
-        }),
-        expect.any(AbortSignal)
-      )
-    );
     expect(earlyBtn).toHaveAttribute("aria-pressed", "true");
     expect(allBtn).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByTestId("landing-scope-indicator")).toHaveTextContent(
-      /Showing Canadian internships, co-ops & entry-level roles/i
-    );
-    expect(new URLSearchParams(window.location.search).get("country")).toBe("Canada");
-    expect(new URLSearchParams(window.location.search).get("exp")).toBe("internship,entry");
+    expect(window.location.search).toBe("");
 
     await userEvent.click(allBtn);
     await waitFor(() =>
@@ -326,6 +317,24 @@ describe("Canada early-career landing view and toggle", () => {
     );
     expect(allBtn).toHaveAttribute("aria-pressed", "true");
     expect(earlyBtn).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("landing-scope-indicator")).toHaveTextContent(
+      /All roles · Ranked Canada-first by freshness/i
+    );
+    expect(screen.getByTestId("early-career-count")).toHaveTextContent("1 early-career Canada job");
+    expect(window.location.search).toBe("?view=all");
+
+    await userEvent.click(earlyBtn);
+    await waitFor(() =>
+      expect(apiClient.getJobs).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          country: ["Canada"],
+          experience_level: ["internship", "entry"],
+        }),
+        expect.any(AbortSignal)
+      )
+    );
+    expect(earlyBtn).toHaveAttribute("aria-pressed", "true");
+    expect(allBtn).toHaveAttribute("aria-pressed", "false");
     expect(window.location.search).toBe("");
   });
 
@@ -355,7 +364,7 @@ describe("Canada early-career landing view and toggle", () => {
         expect.any(AbortSignal)
       )
     );
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?view=all");
     expect(allBtn).toHaveAttribute("aria-pressed", "true");
 
     // Clicking All Roles again while already active is a strict no-op
@@ -369,20 +378,21 @@ describe("Canada early-career landing view and toggle", () => {
     // Clicking Early-Career Canada updates state, and a repeat click is a no-op
     await userEvent.click(earlyBtn);
     await waitFor(() => expect(earlyBtn).toHaveAttribute("aria-pressed", "true"));
+    expect(window.location.search).toBe("");
     const historyLenAfterEarly = window.history.length;
     const callsAfterEarly = vi.mocked(apiClient.getJobs).mock.calls.length;
     await userEvent.click(earlyBtn);
     expect(window.history.length).toBe(historyLenAfterEarly);
     expect(vi.mocked(apiClient.getJobs).mock.calls.length).toBe(callsAfterEarly);
 
-    // Back returns to /jobs (All Roles active), then back again to /jobs?term=summer (neither active)
+    // Back returns to /jobs?view=all (All Roles active), then back again to /jobs?term=summer (neither active)
     await act(async () => {
       window.history.back();
       await new Promise((r) => setTimeout(r, 25));
     });
     await waitFor(() => expect(allBtn).toHaveAttribute("aria-pressed", "true"));
     expect(earlyBtn).toHaveAttribute("aria-pressed", "false");
-    expect(window.location.search).toBe("");
+    expect(window.location.search).toBe("?view=all");
 
     await act(async () => {
       window.history.back();
@@ -395,6 +405,32 @@ describe("Canada early-career landing view and toggle", () => {
       expect.objectContaining({ term: ["summer"] }),
       expect.any(AbortSignal)
     );
+  });
+
+  it("shows skeleton rows instead of Loading jobs text while fetching", async () => {
+    mockAppApis([multiLocationJob]);
+    let resolveJobs!: (value: { total: number; limit: number; offset: number; jobs: JobSummary[] }) => void;
+    vi.spyOn(apiClient, "getJobs").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveJobs = resolve;
+        })
+    );
+
+    window.history.replaceState(null, "", "/jobs");
+    render(<App />);
+
+    const skeleton = screen.getByTestId("job-list-skeleton");
+    expect(skeleton).toBeInTheDocument();
+    expect(skeleton.querySelectorAll(".job-card-skeleton").length).toBe(6);
+    expect(screen.queryByText(/Loading jobs/i)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveJobs({ total: 1, limit: 20, offset: 0, jobs: [multiLocationJob] });
+    });
+
+    await screen.findByRole("button", { name: /View details for Software Engineer/ });
+    expect(screen.queryByTestId("job-list-skeleton")).not.toBeInTheDocument();
   });
 });
 

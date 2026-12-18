@@ -3459,6 +3459,106 @@ textarea {
   background-color: rgba(16, 185, 129, 0.1);
 }
 
+/* Compact expandable one-line status strip on the Jobs page */
+.source-status--compact {
+  padding: 4px 0 8px;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  gap: 8px;
+}
+
+[data-theme="dark"] .source-status--compact {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.source-status-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 8px;
+  margin-left: -8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.source-status-toggle:hover {
+  color: var(--text-main);
+  background-color: var(--bg-raised);
+  border-color: var(--border-color);
+}
+
+.source-status-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.source-status-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-status-dot--healthy {
+  color: #10b981;
+}
+
+.source-status-dot--warning {
+  color: #d97706;
+}
+
+.source-status-dot--neutral {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .source-status-dot--healthy {
+  color: #34d399;
+}
+
+[data-theme="dark"] .source-status-dot--warning {
+  color: #fbbf24;
+}
+
+.source-status-chevron {
+  flex-shrink: 0;
+  transition: transform 140ms ease;
+}
+
+.source-status-chevron.is-expanded {
+  transform: rotate(180deg);
+}
+
+.source-status-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+[data-theme="dark"] .source-status-details {
+  background-color: var(--bg-card);
+  border-color: var(--border-color);
+}
+
 [data-theme="dark"] .source-status-badge--healthy,
 [data-theme="dark"] .source-pill--healthy {
   color: #6ee7b7;
@@ -3489,15 +3589,43 @@ textarea {
 
 .canada-focus-copy {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.canada-focus-heading {
+  display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+  align-items: center;
+  gap: 6px 10px;
 }
 
 .canada-focus-title {
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-main);
+}
+
+.canada-focus-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background-color: var(--primary-subtle);
+  color: var(--primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-theme="dark"] .canada-focus-count {
+  color: #93c5fd;
+}
+
+.canada-focus-count-skeleton {
+  width: 140px;
+  height: 18px;
+  border-radius: var(--radius-full);
 }
 
 .canada-focus-detail {
@@ -4214,7 +4342,50 @@ textarea {
 .placeholder-subtitle { height: 14px; width: 30%; margin-bottom: 10px; }
 .placeholder-short { width: 60%; }
 @keyframes placeholderPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .placeholder-line { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .placeholder-line,
+  .skeleton-logo { animation: none; }
+}
+
+.jobs-skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.job-card-skeleton {
+  pointer-events: none;
+}
+
+.job-card-skeleton .job-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.skeleton-logo {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background-color: var(--border-color);
+  flex-shrink: 0;
+  animation: placeholderPulse 1.4s ease-in-out infinite;
+}
+
+.skeleton-title {
+  height: 16px;
+  width: 62%;
+}
+
+.skeleton-company {
+  height: 13px;
+  width: 34%;
+}
+
+.skeleton-meta {
+  height: 12px;
+  width: 48%;
+}
 @media (min-width: 900px) {
   .split-capable.is-loading-split .job-explorer-right { flex: 1 1 0; }
   .is-jobs-view .job-explorer-layout.is-loading-split .job-explorer-main { flex: 0 0 420px; border-right: 1px solid var(--border-color); }

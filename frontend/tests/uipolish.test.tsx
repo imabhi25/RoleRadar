@@ -144,19 +144,18 @@ describe('every visible job count follows the selected country', () => {
   }
   const results = () => document.querySelector('.results-count-number')?.textContent;
 
-  it('fresh /jobs shows the global feed everywhere; Canada and United States counts appear only once selected', async () => {
+  it('fresh /jobs defaults to Canada; All countries and United States update counts across the page', async () => {
     mockCountryApi();
     window.history.replaceState(null, '', '/jobs');
     render(<App />);
-    await waitFor(() => expect(results()).toBe('251'));
+    await waitFor(() => expect(results()).toBe('202'));
     const overviewCard = () => screen.getByText('Market overview').closest('.sidebar-card') as HTMLElement;
-    expect(within(overviewCard()).getByText('All countries')).toBeInTheDocument();
-    expect(within(overviewCard()).queryByText('Country: Canada')).not.toBeInTheDocument();
-    expect(within(overviewCard()).getByText('251')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Remove .* filter/ })).not.toBeInTheDocument(); // no stale Canada chip
+    expect(within(overviewCard()).getByText('Country: Canada')).toBeInTheDocument();
+    expect(within(overviewCard()).getByText('202')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Remove country Canada filter/i })).toBeInTheDocument();
 
     const user = userEvent.setup();
-    for (const [option, key, label] of [['Canada', 'Canada', 'Country: Canada'], ['United States', 'United States', 'Country: United States'], ['All countries', 'all', 'All countries']] as const) {
+    for (const [option, key, label] of [['All countries', 'all', 'All countries'], ['United States', 'United States', 'Country: United States'], ['Canada', 'Canada', 'Country: Canada']] as const) {
       await user.selectOptions(screen.getByRole('combobox', { name: 'Location' }), key === 'all' ? '' : `country:${option}`);
       const expected = TOTALS[key].toLocaleString();
       expect(document.querySelector('.roleradar-navbar')?.textContent).not.toMatch(/open jobs/i);
@@ -176,25 +175,26 @@ describe('every visible job count follows the selected country', () => {
   });
 });
 
-describe('Combined location and country control, all countries by default', () => {
-  it('a fresh /jobs visit means all countries, keeps the URL clean and selects no country', async () => {
-    expect(parseUrlSearch('').filters.country).toEqual([]);
+describe('Combined location and country control, Early-Career Canada by default', () => {
+  it('a fresh /jobs visit defaults to Early-Career Canada while keeping the URL clean', async () => {
+    expect(parseUrlSearch('').filters.country).toEqual(['Canada']);
+    expect(parseUrlSearch('').filters.experience_level).toEqual(['internship', 'entry']);
     expect(serializeUrlSearch(parseUrlSearch('').filters, 1)).toBe('');
     mockApi();
     window.history.replaceState(null, '', '/jobs');
     render(<App />);
     await waitFor(() => expect(apiClient.getJobs).toHaveBeenCalled());
-    expect(lastQuery().country).toBeUndefined();
+    expect(lastQuery().country).toEqual(['Canada']);
     expect(screen.getByRole('combobox', { name: 'Location' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue('');
-    expect(screen.queryByRole('button', { name: /Remove Canada/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue('country:Canada');
+    expect(screen.getByRole('button', { name: /Remove country Canada filter/i })).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe('/jobs');
   });
 
-  it('round-trips Canada, United States and all countries through the URL; invalid values fall back to all', () => {
+  it('round-trips Canada, United States and all countries through the URL; invalid values fall back to default', () => {
     const cases: Array<[string, string[], string]> = [
-      ['', [], ''], ['?country=canada', ['Canada'], '?country=Canada'], ['?country=United%20States', ['United States'], '?country=United+States'],
-      ['?country=all', [], ''], ['?country=canada,us', [], ''], ['?country=narnia', [], ''],
+      ['', ['Canada'], ''], ['?country=canada', ['Canada'], '?country=Canada'], ['?country=United%20States', ['United States'], '?country=United+States'],
+      ['?country=all', [], '?view=all'], ['?country=canada,us', [], '?view=all'], ['?country=narnia', ['Canada'], ''],
     ];
     for (const [input, country, canonical] of cases) {
       const parsed = parseUrlSearch(input);
@@ -204,18 +204,18 @@ describe('Combined location and country control, all countries by default', () =
     }
   });
 
-  it('an invalid country URL is canonicalized to /jobs with no country filter', async () => {
+  it('an invalid country URL is canonicalized to /jobs with the default Early-Career Canada filter', async () => {
     mockApi();
     window.history.replaceState(null, '', '/jobs?country=narnia');
     render(<App />);
     await waitFor(() => expect(apiClient.getJobs).toHaveBeenCalled());
-    expect(lastQuery().country).toBeUndefined();
+    expect(lastQuery().country).toEqual(['Canada']);
     expect(window.location.search).toBe('');
   });
 
   it('Location includes countries and updates the API query and URL', async () => {
     mockApi();
-    window.history.replaceState(null, '', '/jobs');
+    window.history.replaceState(null, '', '/jobs?view=all');
     render(<App />);
     await screen.findByRole('combobox', { name: 'Location' });
     const user = userEvent.setup();
@@ -244,23 +244,29 @@ describe('Combined location and country control, all countries by default', () =
     await screen.findByRole('combobox', { name: 'Location' });
     await userEvent.click(screen.getAllByRole('button', { name: /reset/i })[0]);
     await screen.findByRole('combobox', { name: 'Location' });
-    expect(window.location.search).toBe('');
+    expect(window.location.search).toBe('?view=all');
     expect(lastQuery().country).toBeUndefined();
   });
 
-  it('a direct job link without a country keeps the global list; with a country it keeps that scope', async () => {
+  it('a direct job link without a country uses the default Early-Career Canada list; with view=all it keeps global; with a country it keeps that scope', async () => {
     mockApi();
     window.history.replaceState(null, '', '/jobs?job=fixture%3A1');
     const first = render(<App />);
     await waitFor(() => expect(apiClient.getJobs).toHaveBeenCalled());
-    expect(lastQuery().country).toBeUndefined();
+    expect(lastQuery().country).toEqual(['Canada']);
     expect(screen.getByRole('combobox', { name: 'Location' })).toBeInTheDocument();
     first.unmount();
 
     mockApi();
-    window.history.replaceState(null, '', '/jobs?country=Canada&job=fixture%3A1');
+    window.history.replaceState(null, '', '/jobs?view=all&job=fixture%3A1');
+    const second = render(<App />);
+    await waitFor(() => expect(lastQuery().country).toBeUndefined());
+    second.unmount();
+
+    mockApi();
+    window.history.replaceState(null, '', '/jobs?country=United+States&job=fixture%3A1');
     render(<App />);
-    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['Canada'] })));
+    await waitFor(() => expect(lastQuery()).toEqual(expect.objectContaining({ country: ['United States'] })));
   });
 
   it('Back/Forward and a refresh on a country URL restore the same country', async () => {
@@ -271,9 +277,10 @@ describe('Combined location and country control, all countries by default', () =
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Location' }), 'country:United States');
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue('country:United States'));
     await act(async () => { window.history.back(); await new Promise((r) => setTimeout(r, 20)); });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue(''));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue('country:Canada'));
     await act(async () => { window.history.forward(); await new Promise((r) => setTimeout(r, 20)); });
     await screen.findByRole('combobox', { name: 'Location' });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Location' })).toHaveValue('country:United States'));
   });
 });
 

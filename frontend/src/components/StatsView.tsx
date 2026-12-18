@@ -10,6 +10,7 @@ import { formatRoleType, formatWorkplaceType } from "../utils/formatters";
 import { CountryChart } from "./CountryChart";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SkillsChart } from "./SkillsChart";
+import { SourceStatusNote } from "./SourceStatusNote";
 import { StatCard } from "./StatCard";
 
 type WidgetState<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error" };
@@ -126,6 +127,8 @@ const StatsView: React.FC<StatsViewProps> = ({ onBackToJobs, onSkillClick }) => 
           ← Back to Job Search
         </button>
       </div>
+
+      <SourceStatusNote variant="full" />
 
       {overview.status === "ready" && (
         <div className="stats-grid">
