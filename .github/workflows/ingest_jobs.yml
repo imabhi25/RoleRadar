@@ -54,6 +54,7 @@ jobs:
               print(f"HTTP 200. RBC returned a jobs list with reported total {payload.get('total')}.")
           PYTHON
 
+      # Workday blocks GitHub-hosted runners; its employers run from the private roleradar-ingestion repository.
       - name: Ingest Direct ATS Targets
         id: sync
         if: ${{ !inputs.probe_workday }}
@@ -62,7 +63,7 @@ jobs:
           KNOWN_DEGRADED_PROVIDERS: workday
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          python -m ingestion.scheduled
+          python -m ingestion.scheduled --scope non-workday
 
   alert:
     needs: ingest-jobs
