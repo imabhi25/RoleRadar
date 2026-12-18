@@ -10,6 +10,21 @@ RoleRadar brings software engineering jobs from Canadian and US employers into o
 
 [![CI](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)
 
+## Architecture
+
+```mermaid
+flowchart LR
+    ATS["8 ATS platforms<br/>Greenhouse, Lever, Ashby, …"] --> GHA["GitHub Actions · every 3h<br/>adapters → normalize → upsert<br/>failed fetches keep jobs"]
+    WD["Workday<br/>12 employers"] -. "blocked" .-> GHA
+    WD -.-> Runner["Self-hosted runner<br/>planned"] -.-> DB
+    GHA --> DB[(PostgreSQL)] --> API["FastAPI<br/>on Vercel"] --> UI["React + TypeScript<br/>on Vercel"]
+
+    classDef planned stroke-dasharray: 5 5
+    class Runner planned
+```
+
+Dashed lines are not live yet: Workday is blocked from GitHub-hosted runners until it moves to the self-hosted runner ([decision record](docs/decisions/002-workday-runner.md)).
+
 ## My role and key decisions
 
 I designed the PostgreSQL schema and wrote the Python pipeline that collects postings from official career pages. I built the search API with FastAPI and the frontend with React and TypeScript.
@@ -77,15 +92,7 @@ This project covers the full path from external data collection to a deployed in
 
 ## Architecture and stack
 
-```mermaid
-flowchart LR
-    Sources[Official employer / ATS feeds] --> Adapters[Python provider adapters]
-    Adapters --> Pipeline[Normalize, validate and upsert]
-    Pipeline --> DB[(PostgreSQL)]
-    DB --> API[FastAPI REST API]
-    API --> UI[React + TypeScript client]
-    Actions[Scheduled GitHub Actions] --> Adapters
-```
+The diagram is in [Architecture](#architecture) above.
 
 | Layer | Technologies |
 | --- | --- |
