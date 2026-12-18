@@ -13,26 +13,11 @@ RoleRadar brings software engineering jobs from Canadian and US employers into o
 ## Architecture
 
 ```mermaid
-flowchart TB
-    ATS["8 ATS platforms<br/>Greenhouse, Lever, Ashby, Amazon, …"]
-    WD["Workday<br/>12 employers"]
-
-    subgraph Ingest["GitHub Actions · every 3 hours"]
-        direction LR
-        Adapters["Provider adapters<br/>shared job model"] --> Guard["Normalize and upsert<br/>failed fetches keep jobs"]
-    end
-
-    Runner["Self-hosted runner<br/>planned"]
-
-    subgraph Serve["Live site"]
-        direction LR
-        DB[(PostgreSQL)] --> API["FastAPI<br/>on Vercel"] --> UI["React + TypeScript<br/>on Vercel"]
-    end
-
-    ATS --> Adapters
-    WD -. "blocked" .-> Adapters
-    WD -.-> Runner -.-> Guard
-    Guard --> DB
+flowchart LR
+    ATS["8 ATS platforms<br/>Greenhouse, Lever, Ashby, …"] --> GHA["GitHub Actions · every 3h<br/>adapters → normalize → upsert<br/>failed fetches keep jobs"]
+    WD["Workday<br/>12 employers"] -. "blocked" .-> GHA
+    WD -.-> Runner["Self-hosted runner<br/>planned"] -.-> DB
+    GHA --> DB[(PostgreSQL)] --> API["FastAPI<br/>on Vercel"] --> UI["React + TypeScript<br/>on Vercel"]
 
     classDef planned stroke-dasharray: 5 5
     class Runner planned
