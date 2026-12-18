@@ -1,12 +1,28 @@
 # RoleRadar
 
-**Canada-first software engineering job search, built from official company career pages.**
+**98 employers** · **9 hiring platforms** · **~650 live jobs** · **1,900+ automated tests**
 
-RoleRadar brings postings from different hiring platforms into one searchable interface. It prioritizes Canadian co-op, internship and early-career opportunities while retaining US roles, and lets applicants compare jobs without opening a new page for every posting.
+RoleRadar brings software engineering jobs from Canadian and US employers into one search, with Canadian co-ops, internships and entry-level roles first.
+
+**Why I built it** — As a co-op student, I wanted to find openings that fit my next work term without checking dozens of career pages.
 
 **[Live demo](https://roleradar-jobs.vercel.app/jobs)** · **[Market dashboard](https://roleradar-jobs.vercel.app/stats)** · **[CI results](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)**
 
 [![CI](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)
+
+## My role and key decisions
+
+I designed the PostgreSQL schema and wrote the Python pipeline that collects postings from official career pages. I built the search API with FastAPI and the frontend with React and TypeScript.
+
+- **Unified nine hiring platforms.** I mapped inconsistent job formats into a [shared data model](ingestion/base.py) so applicants can search and filter across employers.
+
+- **Protected listings during outages.** I designed the ingestion pipeline to preserve existing jobs when a source fails and require confirmation before mass removals. [Decision record](docs/decisions/001-failed-fetches.md)
+
+- **Made summaries verifiable.** I built [summaries from original posting excerpts](frontend/src/utils/postingSummary.ts) so applicants can check eligibility requirements in the employer's own words.
+
+- **Automated data quality checks.** I wrote regression and integration tests for ingestion failures, duplicate postings, compensation parsing, search behavior and job freshness.
+
+> Workday blocks GitHub-hosted runners, so I plan to move its 12 employers to a self-hosted runner. [Decision record](docs/decisions/002-workday-runner.md)
 
 ## Screenshots
 
