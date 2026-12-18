@@ -9,7 +9,7 @@ from ingestion.clients.google import GoogleClient
 from ingestion.clients.phenom import PhenomClient
 from ingestion.clients.shopify import ShopifyClient
 from ingestion.clients.successfactors import SuccessFactorsClient
-from ingestion.clients.careers_html import shopify_loader, source_date
+from ingestion.clients.careers_html import shopify_loader, shopify_role_browser, source_date
 from ingestion.http_client import IngestionFetchError
 from ingestion.normalizer import OFFICIAL_SOURCES, normalize_job_locations, is_swe_role
 
@@ -223,6 +223,66 @@ def test_shopify_explicit_us_internship_does_not_become_canadian_remote_job():
 def test_shopify_changed_encoding_fails_closed():
     with pytest.raises(IngestionFetchError):
         shopify_loader('<script>throw new Error("blocked")</script>', '($locale)/careers')
+
+
+ISLAND_ID = '0b6c2a4e-7d1f-4c39-9a85-3e2f1d6b8c70'
+
+
+def island_page(islands):
+    """Shape of shopify.com/careers since December 2026: island props in <script id="rmx-data">."""
+    data = json.dumps({'h': islands})
+    return ('<html><body><section data-section-name="roles"></section>'
+            f'<script type="application/json" id="rmx-data">{data}</script></body></html>')
+
+
+def role_browser(roles):
+    return {'exportName': 'RoleBrowser', 'moduleUrl': 'https://cdn.example/RoleBrowser.island.js',
+            'props': {'id': 'find-your-quest', 'filters': [], 'roles': roles, 'applyHref': '/careers/apply'}}
+
+
+ISLAND_ROLE = {'id': ISLAND_ID, 'title': 'Software Engineering Interns', 'description': 'Board summary',
+               'location': 'Toronto, Canada', 'locations': ['Toronto, Canada', 'Ottawa, Canada'],
+               'discipline': 'Engineering', 'disciplineSlug': 'engineering', 'quests': ['product'],
+               'href': '/careers/software-engineering-interns_' + ISLAND_ID}
+
+ISLAND_FEED = f"""<source><job><partnerJobId>{ISLAND_ID}</partnerJobId>
+    <description><![CDATA[<h3>Responsibilities</h3><p>Build software with Python.</p>]]></description>
+    <listDate>12/10/2026</listDate></job></source>"""
+
+
+def test_shopify_island_page_reads_board_and_feed_enrichment():
+    page = island_page({'hArticle': {'exportName': 'ArticleSheet', 'props': {}}, 'hRoles': role_browser([ISLAND_ROLE])})
+    result = ShopifyClient(Pages(lambda url, p: ISLAND_FEED if url.endswith('/feed.xml') else page)).fetch_jobs('Shopify', 'shopify')
+    assert result.fetch_complete and result.parse_error_count == 0 and result.total_raw_records == 1
+    job = result.jobs[0]
+    assert job.source_job_id == ISLAND_ID and job.title == 'Software Engineering Interns'
+    assert job.source_url == 'https://www.shopify.com/careers/software-engineering-interns_' + ISLAND_ID
+    assert [x['location'] for x in job.raw_locations] == ['Toronto, Canada', 'Ottawa, Canada']
+    assert '<h3>Responsibilities</h3>' in job.raw_description
+    assert job.posted_at.isoformat() == '2026-12-10T00:00:00+00:00'
+
+
+def test_shopify_island_board_returns_only_roles():
+    page = island_page({'hRoles': role_browser([ISLAND_ROLE])})
+    assert shopify_role_browser(page) == {'roles': [ISLAND_ROLE]}
+
+
+def test_shopify_page_without_island_data_uses_legacy_loader():
+    assert shopify_role_browser('<script>window.__reactRouterContext = {}</script>') is None
+    result = ShopifyClient(shopify_pages()).fetch_jobs('Shopify', 'shopify')
+    assert result.fetch_complete and result.jobs[0].source_job_id == POSTING_ID
+
+
+@pytest.mark.parametrize('page', [
+    '<script type="application/json" id="rmx-data">{not json</script>',
+    island_page({'hArticle': {'exportName': 'ArticleSheet', 'props': {}}}),
+    island_page({'a': role_browser([ISLAND_ROLE]), 'b': role_browser([ISLAND_ROLE])}),
+    island_page({'hRoles': {'exportName': 'RoleBrowser', 'props': {'filters': []}}}),
+    '<script type="application/json" id="rmx-data">[]</script>',
+])
+def test_shopify_unrecognised_island_data_fails_closed(page):
+    with pytest.raises(IngestionFetchError):
+        ShopifyClient(Pages(lambda url, p: page)).fetch_jobs('Shopify', 'shopify')
 
 
 @pytest.mark.parametrize('source,kind', [('google', GoogleClient), ('shopify', ShopifyClient), ('phenom', PhenomClient), ('successfactors', SuccessFactorsClient)])
