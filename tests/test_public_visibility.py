@@ -114,7 +114,7 @@ def _company(conn):
 
 def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
     name, cid = _company(conn)
-    cases = {"today": 0, "d29": 29, "d30": 30, "d31": 31, "d119": 119, "d121": 121, "d270": 270, "future_far": -10}
+    cases = {"today": 0, "d29": 29, "d30": 30, "d31": 31, "d89": 89, "d91": 91, "d270": 270, "future_far": -10}
     with conn.cursor() as cur:
         for key, age in cases.items():
             _insert(cur, cid, name + key, days_old=age)
@@ -136,9 +136,10 @@ def test_30_day_window_in_the_public_list_with_source_active_rows_kept(conn):
         assert everything == set(cases) | {"undated_seen", "undated_old"} and all_total == 10
         assert ids(freshness="14d")[0] == {"today"}          # (future_far is not "posted in the last 14 days")
         assert ids(freshness="week")[0] == {"today"}
-        # 120d (the Early-Career Canada view) is the same rule over a longer period: still no
-        # d121, d270 or unconfirmed jobs
-        assert ids(freshness="120d")[0] == visible | {"d31", "d119", "undated_old"}
+        # 90d (the Early-Career Canada view) is the same rule over a longer period (its exact cutoff included): still no
+        # d91, d270 or unconfirmed jobs
+        assert ids(freshness="90d")[0] == visible | {"d31", "d89", "undated_old"}
+        assert client.get("/api/jobs", params={"freshness": "120d"}).status_code == 400
         assert client.get("/api/jobs", params={"freshness": "yesterday"}).status_code == 400
         # search, role filter and country filter all run inside the same window
         assert ids(q="Software")[0] == visible
