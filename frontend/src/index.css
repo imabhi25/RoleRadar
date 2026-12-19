@@ -1080,14 +1080,42 @@ textarea {
   line-height: 1.3;
 }
 
-.job-card-meta-row {
+.job-card-company-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 6px;
+}
+
+.job-card-openings {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background-color: var(--primary-subtle);
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  color: var(--primary);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .job-card-openings {
+  color: #93c5fd;
+  border-color: rgba(147, 197, 253, 0.25);
+}
+
+.job-card-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
   gap: 4px 8px;
   font-size: var(--text-xs);
   color: var(--text-muted);
   margin-top: 1px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .meta-location {
@@ -1096,6 +1124,14 @@ textarea {
   gap: 4px;
   font-weight: 500;
   color: #475569;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.meta-location-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .location-icon {
@@ -1108,6 +1144,13 @@ textarea {
   align-items: center;
   font-weight: 400;
   color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.meta-compensation,
+.meta-date {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .meta-detail:not(:first-child)::before {
@@ -1116,6 +1159,7 @@ textarea {
   color: #cbd5e1;
   font-size: var(--text-2xs);
   line-height: 1;
+  flex-shrink: 0;
 }
 
 [data-theme="dark"] .meta-detail:not(:first-child)::before {
@@ -2093,18 +2137,36 @@ textarea {
 }
 
 @media (max-width: 640px) {
-
-  .active-chips-wrap {
-    overflow-x: auto;
-    flex-wrap: nowrap;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    max-width: 100%;
-    padding-bottom: 2px;
+  .filter-controls-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
   }
 
-  .active-chips-wrap::-webkit-scrollbar {
-    display: none;
+  .active-filters-row {
+    width: 100%;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .active-chips-wrap {
+    display: contents;
+  }
+
+  .active-filter-chip {
+    max-width: 100%;
+  }
+
+  .chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .reset-filters-btn {
+    margin-left: auto;
+    white-space: nowrap;
   }
 }
 
@@ -4057,6 +4119,7 @@ textarea {
 @media (max-width: 640px) {
   .essential-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .essential-filters .native-select-control, .essential-filters .native-select { width: 100%; }
+  .essential-filters > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .native-select { transition: none; } }
 .job-posting-toggle { position: relative; display: grid; grid-template-columns: repeat(2, 1fr); margin: 0; flex-shrink: 0; gap: 0; }
@@ -4260,30 +4323,33 @@ textarea {
   .navbar-search-slot .search-input-wrapper { background-color: transparent; }
   .navbar-search-slot .search-input { background-color: var(--bg-app); }
 
-  .is-jobs-view .filter-panel { flex-direction: row; flex-wrap: wrap; align-items: center; min-height: 52px; padding: 10px 24px; gap: 8px 8px; }
-  .is-jobs-view .job-search-toolbar { flex: 0 0 auto; }
+  .is-jobs-view .filter-panel { flex-direction: row; flex-wrap: nowrap; align-items: center; min-height: 48px; padding: 8px 20px; gap: 6px; }
+  .is-jobs-view .job-search-toolbar { flex: 1 1 auto; width: 100%; min-width: 0; }
+  .is-jobs-view .filter-controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+  .is-jobs-view .essential-filters { flex: 0 0 auto; gap: 6px; }
   .is-jobs-view .essential-filters .native-select {
-    min-height: 32px;
-    padding: 0 28px 0 14px;
+    min-height: 30px;
+    padding: 0 24px 0 11px;
     border-radius: var(--radius-full);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     box-shadow: none;
   }
-  .is-jobs-view .essential-filters .native-select-chevron { right: 10px; }
-  .is-jobs-view .active-filters-row { flex: 1 1 auto; flex-wrap: wrap; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--border-color); }
+  .is-jobs-view .essential-filters .native-select-chevron { right: 8px; }
+  .is-jobs-view .active-filters-row { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 4px; padding-left: 10px; border-left: 1px solid var(--border-color); }
+  .is-jobs-view .active-chips-wrap { display: contents; }
   .is-jobs-view .active-filter-chip {
-    min-height: 32px;
-    padding: 0 8px 0 12px;
-    gap: 6px;
+    min-height: 28px;
+    padding: 0 6px 0 10px;
+    gap: 4px;
     border-radius: var(--radius-full);
     border-color: var(--primary);
     background-color: var(--primary-subtle);
     color: var(--primary);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     font-weight: 600;
   }
-  .is-jobs-view .chip-remove-btn { width: 20px; height: 20px; color: inherit; font-size: var(--text-xs); }
-  .is-jobs-view .reset-filters-btn { font-size: var(--text-sm); font-weight: 600; text-decoration: underline; min-height: 32px; }
+  .is-jobs-view .chip-remove-btn { width: 18px; height: 18px; color: inherit; font-size: var(--text-2xs); }
+  .is-jobs-view .reset-filters-btn { margin-left: auto; font-size: var(--text-xs); font-weight: 600; text-decoration: underline; min-height: 28px; white-space: nowrap; flex-shrink: 0; }
   [data-theme="dark"] .is-jobs-view .active-filter-chip { color: #93c5fd; }
 
   .is-jobs-view .job-explorer-layout.is-split .job-explorer-main { flex: 0 0 420px; }
@@ -4304,7 +4370,8 @@ textarea {
 
 /* Menu-style filters (mouse on a wide screen): same pill look as the native controls, list drops just beneath. */
 .native-select-control.menu-select { display: inline-flex; }
-.essential-filters .menu-select .filter-dropdown-btn { height: 32px; padding: 0 14px; border-radius: var(--radius-full); box-shadow: none; }
+.essential-filters .menu-select .filter-dropdown-btn { height: 30px; padding: 0 11px; border-radius: var(--radius-full); box-shadow: none; font-size: var(--text-xs); }
+.source-status--quiet { padding: 0; border: none; background: transparent; color: var(--text-muted); font-size: var(--text-xs); }
 .results-sort-group .menu-select .filter-dropdown-btn { height: 38px; padding: 0 14px; }
 .essential-filters .menu-select .dropdown-btn-truncate { max-width: 160px; }
 .native-select-control.menu-select .filter-popover { top: calc(100% + 6px); }
