@@ -14,9 +14,38 @@ export interface LocationPreference {
 const REGION_PREFIX = /^(?:AMER|NAMER|NA|EMEA|APAC|LATAM|APJ)\s*[-–—:]\s*/i;
 const WORK_MODES = ["Remote", "Hybrid", "On-site"];
 
-/** "745 THURLOW ST", "1 Yonge Street", "200 Bay Ave.": a number, a name and a street-type word, nothing else. */
+/** "745 THURLOW ST", "1 Yonge Street", "90 WESTERN PKY", "200 Bay Ave.": a number, a name and a street-type word, nothing else. */
 const STREET_ADDRESS =
-  /^\d+[A-Za-z]?(?:-\d+)?\s+(?:[\p{L}0-9.'’-]+\s+){0,4}(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|way|lane|ln|hwy|highway|sq|square|pl|place|cres|crescent|ct|court|pkwy|parkway|terrace|trail)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw))?\.?$/iu;
+  /^\d+[A-Za-z]?(?:-\d+)?\s+(?:[\p{L}0-9.'’-]+\s+){0,4}(?:st|street|ave|avenue|rd|road|blvd|boulevard|dr|drive|way|lane|ln|hwy|highway|sq|square|pl|place|cres|crescent|ct|court|pky|pkwy|parkway|terrace|trail|cir|circle|plz|plaza|gate|close|walk|mews|xing|crossing|loop|pike)\.?(?:\s+(?:n|s|e|w|ne|nw|se|sw))?\.?$/iu;
+const CANADIAN_CITY_PROVINCES: Record<string, string> = {
+  bedford: "NS",
+  halifax: "NS",
+  dartmouth: "NS",
+  toronto: "ON",
+  ottawa: "ON",
+  waterloo: "ON",
+  kitchener: "ON",
+  mississauga: "ON",
+  markham: "ON",
+  brampton: "ON",
+  oakville: "ON",
+  vancouver: "BC",
+  burnaby: "BC",
+  victoria: "BC",
+  surrey: "BC",
+  montreal: "QC",
+  "montréal": "QC",
+  laval: "QC",
+  calgary: "AB",
+  edmonton: "AB",
+  winnipeg: "MB",
+  saskatoon: "SK",
+  regina: "SK",
+  moncton: "NB",
+  fredericton: "NB",
+  "st. john's": "NL",
+  charlottetown: "PE",
+};
 const LOWER_WORDS = new Set(["of", "de", "la", "le", "du", "des", "and", "the"]);
 const KEEP_UPPER = /^(?:[A-Z]{1,3}|N?[A-Z]{2}\d?)$/;
 const COUNTRY_ALIASES = [
@@ -238,6 +267,17 @@ export function prettyLocationLabel(raw: string, country?: string): string {
     if (identity.name === "United States" && parts.length === 2 && US_STATES.has(parts[0].toUpperCase()) && identity.aliases.includes(parts[1].toLowerCase())) parts = [parts[0].toUpperCase(), identity.name];
     // Canada sources often append CA; keep existing readable US/UK abbreviations intact.
     if (identity.name === "Canada" && parts.length > 1 && identity.aliases.includes(parts.at(-1)!.toLowerCase())) parts[parts.length - 1] = identity.name;
+    // When a Canadian street-address-only source (e.g. "90 WESTERN PKY:BEDFORD") leaves just a bare city name
+    // (or city + fallback "Canada" appended by cleanLocationDisplay), show "City, PR" (e.g. "Bedford, NS").
+    if (
+      country &&
+      identity.name === "Canada" &&
+      withoutStreets.length < rawParts.length &&
+      (parts.length === 1 || (parts.length === 2 && parts[1] === "Canada"))
+    ) {
+      const prov = CANADIAN_CITY_PROVINCES[parts[0].toLowerCase()];
+      if (prov) parts = [parts[0], prov];
+    }
   }
   // Amazon's San Francisco office identifier is not a geographic region. Preserve unfamiliar codes,
   // postal codes, street addresses and other cities rather than guessing their meaning.
