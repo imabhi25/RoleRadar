@@ -135,7 +135,11 @@ def test_hosted_schedule_warns_for_workday_without_diluting_new_outages(
         targets.append({"ats": provider, "identifier": provider, "name": provider})
     now = datetime.now(timezone.utc)
     monkeypatch.setattr(scheduled, "load_target_companies", lambda: targets)
-    monkeypatch.setattr(scheduled, "last_successes", lambda: {("ashby", "ashby"): now, ("greenhouse", "greenhouse"): now})
+    monkeypatch.setattr(
+        scheduled,
+        "last_successes",
+        lambda: {("ashby", "ashby"): now, ("greenhouse", "greenhouse"): now, ("workday", "tenant0"): now - timedelta(days=2)},
+    )
     statuses = {"workday": "cooldown", "greenhouse": "success", "ashby": ashby_status}
     monkeypatch.setattr(scheduled, "sync_company", lambda t: {"company": t["name"], "status": statuses[t["ats"]]})
     output = tmp_path / "job-output"
@@ -151,6 +155,39 @@ def test_only_known_provider_with_no_due_tenant_stays_warning_only():
     targets = [{"ats": "workday", "identifier": "tenant", "name": "Tenant"}]
     now = datetime.now(timezone.utc)
     assert not scheduled_targets(targets, 2)
-    breaches, warnings, stale = assess(targets, [], {}, now, {"workday"})
+    breaches, warnings, stale = assess(targets, [], {("workday", "tenant"): now - timedelta(days=2)}, now, {"workday"})
     assert breaches == {} and warnings and stale == targets
     assert "empty-batch" in assess([], [], {}, now, {"workday"})[0]
+
+
+def test_known_degraded_provider_breaches_after_seven_days_without_success(monkeypatch, tmp_path):
+    targets = [{"ats": "workday", "identifier": "tenant0", "name": "Workday0"}]
+    now = datetime.now(timezone.utc)
+
+    breaches, warnings, stale = assess(targets, [], {("workday", "tenant0"): now - timedelta(days=7)}, now, {"workday"})
+    assert breaches == {} and warnings and stale == targets
+
+    for successes in ({("workday", "tenant0"): now - timedelta(days=7, seconds=1)}, {}):
+        breaches, warnings, stale = assess(targets, [], successes, now, {"workday"})
+        assert set(breaches) == {"provider-stale/workday"}
+        assert not warnings
+        assert stale == targets
+
+    full_targets = targets + [{"ats": "greenhouse", "identifier": "gh", "name": "Greenhouse"}]
+    monkeypatch.setattr(scheduled, "load_target_companies", lambda: full_targets)
+    monkeypatch.setattr(
+        scheduled,
+        "last_successes",
+        lambda: {("greenhouse", "gh"): now, ("workday", "tenant0"): now - timedelta(days=7, minutes=1)},
+    )
+    monkeypatch.setattr(
+        scheduled,
+        "sync_company",
+        lambda t: {"company": t["name"], "status": "cooldown" if t["ats"] == "workday" else "success"},
+    )
+    output = tmp_path / "job-output"
+    monkeypatch.setenv("GITHUB_RUN_NUMBER", "1")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("KNOWN_DEGRADED_PROVIDERS", "workday")
+    assert scheduled.main() == 1
+    assert output.read_text().strip() == 'breaches=["provider-stale/workday"]'

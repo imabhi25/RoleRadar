@@ -48,14 +48,22 @@ def last_successes():
 
 def assess(targets, results, successes, now, known_degraded=()):
     cutoff = now - timedelta(hours=36)
+    degraded_cutoff = now - timedelta(days=7)
     never = datetime.min.replace(tzinfo=timezone.utc)
     stale = [t for t in targets if (successes.get((t["ats"], t["identifier"])) or never) < cutoff]
     degraded = Counter(r["ats"] for r in results if r["status"] != "success")
     stale_counts = Counter(t["ats"] for t in stale)
     counts = Counter(t["ats"] for t in targets)
+    expired_known = {
+        provider for provider in known_degraded
+        if provider in counts and all(
+            (successes.get((t["ats"], t["identifier"])) or never) < degraded_cutoff
+            for t in targets if t["ats"] == provider
+        )
+    }
     warnings = [
         f"{provider}: {degraded[provider]} degraded due, {stale_counts[provider]} stale configured (known degradation)."
-        for provider in sorted(known_degraded) if degraded[provider] or stale_counts[provider]
+        for provider in sorted(set(known_degraded) - expired_known) if degraded[provider] or stale_counts[provider]
     ]
 
     # Exclude known providers from both sides of each ratio so they cannot trigger or dilute an incident.
@@ -75,6 +83,10 @@ def assess(targets, results, successes, now, known_degraded=()):
     for provider, total in counts.items():
         if provider not in known_degraded and stale_counts[provider] == total:
             breaches[f"provider-stale/{provider}"] = f"{provider}: all {total} employers stale for 36 hours."
+        elif provider in expired_known:
+            breaches[f"provider-stale/{provider}"] = (
+                f"{provider}: all {total} employers stale for over 7 days (known degradation expired)."
+            )
     return breaches, warnings, stale
 
 
