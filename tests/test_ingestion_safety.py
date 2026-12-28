@@ -557,6 +557,29 @@ def test_confirmation_uses_the_24_hour_window_with_scheduling_slack(company):
     assert company.sync(survivors)["jobs_deactivated"] == 9
 
 
+def test_workday_confirms_a_drop_from_roughly_daily_runs(company):
+    # Workday employers refresh about once a day, so three observations can never fall within 24 hours.
+    company.config["ats"] = "workday"
+    keys = [f"j{i}" for i in range(12)]
+    jobs = [company.job(k, source_name="workday") for k in keys]
+    company.sync(jobs)
+    for _ in range(2):
+        assert company.sync(jobs[:3])["jobs_deactivated"] == 0
+        _age_all_runs(company, 41)                                       # a day apart, plus a missed run
+    assert company.sync(jobs[:3])["jobs_deactivated"] == 9
+
+
+def test_workday_absences_from_before_a_long_outage_never_confirm(company):
+    company.config["ats"] = "workday"
+    keys = [f"j{i}" for i in range(12)]
+    jobs = [company.job(k, source_name="workday") for k in keys]
+    company.sync(jobs)
+    company.sync(jobs[:3])
+    company.sync(jobs[:3])
+    _age_all_runs(company, 97)
+    assert company.sync(jobs[:3])["jobs_deactivated"] == 0 and company.active() == set(keys)
+
+
 def test_history_from_before_migration_010_never_confirms(company):
     keys = _twelve(company)
     survivors = [company.job(k) for k in keys[:3]]
@@ -626,6 +649,71 @@ def test_workday_cooldown_survives_clients_and_expires(company):
         with company.conn.cursor() as cur:
             cur.execute("DELETE FROM ingestion_cooldowns WHERE company_identifier = %s", (company.name,))
         company.conn.commit()
+
+
+@contextmanager
+def _crawl_outlasts_idle_connections(company, outcome):
+    """sync_company() opens its own connections, and the server drops any still open while it crawls (as Neon does)."""
+    opened = []
+
+    def connect():
+        opened.append(get_db_connection())
+        return opened[-1]
+
+    def crawl(*_):
+        with company.conn.cursor() as cur:
+            for connection in opened:
+                if not connection.closed:
+                    cur.execute("SELECT pg_terminate_backend(%s)", (connection.info.backend_pid,))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    adapter = Mock()
+    adapter.fetch_jobs.side_effect = crawl
+    with patch("ingestion.pipeline.get_db_connection", connect), \
+         patch("ingestion.pipeline.get_ats_client", return_value=adapter), \
+         patch("ingestion.company_resolver._discover_ats_branding", return_value=None):
+        yield
+    assert all(connection.closed for connection in opened)
+
+
+@pytest.mark.parametrize("ats", ["workday", "greenhouse"])
+def test_a_crawl_that_outlasts_idle_connections_is_still_saved(company, ats):
+    company.config["ats"] = ats
+    with _crawl_outlasts_idle_connections(company, FetchResult([company.job("a", source_name=ats)], 0, True, 1)):
+        result = sync_company(company.config)
+    assert result["status"] == "success", result["error_message"]
+    assert company.active() == {"a"} and company.runs() == [("success", 1, None)]
+
+
+def test_a_rate_limit_after_a_long_crawl_still_records_the_failure_and_cooldown(company):
+    from ingestion.http_client import RateLimited
+
+    company.config["ats"] = "workday"
+    until = datetime.now(timezone.utc) + timedelta(hours=12)
+    try:
+        with _crawl_outlasts_idle_connections(company, RateLimited("workday.test", "text/html", until)):
+            assert sync_company(company.config)["status"] == "failed"
+            assert sync_company(company.config)["status"] == "cooldown"
+        assert [row[0] for row in company.runs()] == ["failed"]
+    finally:
+        with company.conn.cursor() as cur:
+            cur.execute("DELETE FROM ingestion_cooldowns WHERE company_identifier = %s", (company.name,))
+        company.conn.commit()
+
+
+def test_a_database_that_stays_down_after_the_crawl_reports_the_failure(company):
+    from psycopg2 import OperationalError
+
+    adapter = Mock()
+    adapter.fetch_jobs.return_value = FetchResult([company.job("a")], 0, True, 1)
+    down = OperationalError("database down")
+    with patch("ingestion.pipeline.get_db_connection", side_effect=[get_db_connection(), down, down]), \
+         patch("ingestion.pipeline.get_ats_client", return_value=adapter):
+        result = sync_company(company.config)
+    assert result["status"] == "failed" and "database down" in result["error_message"]
+    assert company.runs() == []
 
 
 def test_lost_commit_ack_on_closed_connection_preserves_terminal_run(company):
