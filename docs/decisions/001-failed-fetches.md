@@ -18,7 +18,8 @@ Only complete, validated refreshes can deactivate missing jobs.
 - Empty results and suspiciously large drops (at least 3 jobs and at
   least half of an employer's active jobs) need three trustworthy
   observations before removal: the current refresh plus two earlier
-  ones completed in the previous 24 hours.
+  ones completed in the previous 24 hours. Workday employers refresh
+  about once a day, so theirs may be up to 96 hours old.
 - Smaller drops from a complete refresh are applied immediately.
 
 A listing that reappears resets its absence count.

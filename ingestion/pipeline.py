@@ -74,6 +74,8 @@ DROP_GUARD_MIN_DEACTIVATIONS = 3     # a drop must remove at least this many act
 DROP_GUARD_RATIO = 0.5               # ... and at least this fraction of the currently active jobs
 DROP_GUARD_CONFIRMATIONS = 2         # earlier consistent observations needed before a suspicious drop is applied
 DROP_GUARD_MAX_AGE_HOURS = 24        # ignore older absence evidence after an outage
+# Workday employers refresh about once a day, so three observations need several days.
+WORKDAY_DROP_GUARD_MAX_AGE_HOURS = 96
 
 # Record persistence failures: a few bad rows are a partial success, but if every attempted record
 # fails, or at least 80% of >= 5 attempted records fail, the ingester itself is broken.
@@ -127,6 +129,7 @@ def evaluate_tombstone_guard(
     suspicious = is_suspicious_drop(previous_active, would_deactivate, len(listed_ids))
     if not suspicious:
         return [], None
+    max_age_hours = WORKDAY_DROP_GUARD_MAX_AGE_HOURS if source_name == "workday" else DROP_GUARD_MAX_AGE_HOURS
     # Record the actual missing IDs, scoped to this trustworthy mass-drop snapshot.
     # A trustworthy sighting produces no absence row, resetting that ID's streak.
     cur.execute("""
@@ -150,7 +153,7 @@ def evaluate_tombstone_guard(
         )
         SELECT o.source_job_id FROM observed o JOIN candidates c USING(source_job_id)
         WHERE c.confirmations < %s
-    """, (source_name, sync_run_id, started_at - timedelta(hours=DROP_GUARD_MAX_AGE_HOURS),
+    """, (source_name, sync_run_id, started_at - timedelta(hours=max_age_hours),
           DROP_GUARD_CONFIRMATIONS, company_id, source_name, started_at, listed_ids,
           sync_run_id, DROP_GUARD_CONFIRMATIONS))
     protected = [row[0] for row in cur.fetchall()]
@@ -533,7 +536,12 @@ def sync_company(
                 return {"company": company_name, "ats": ats_type, "status": "cooldown",
                         "error_message": f"HTTP 429 cooldown until {cooldown[0].isoformat()}"}
 
+        # A crawl can take 20 minutes, and the database drops connections left idle that long.
+        if owns_connection:
+            db_conn.close()
         fetch_result = client.fetch_jobs(company_name, identifier)
+        if owns_connection:
+            db_conn = get_db_connection()
 
         # Step C: Filter for SWE roles
         swe_jobs = [j for j in fetch_result.jobs if j.is_listed and is_swe_posting(j)]
@@ -751,6 +759,11 @@ def sync_company(
 
     except Exception as err:
         logger.error("Sync failed for %s (%s): %s", company_name, identifier, err, exc_info=True)
+        if owns_connection and db_conn.closed:
+            try:
+                db_conn = get_db_connection()
+            except OperationalError as connect_error:
+                logger.warning("Cannot reconnect to audit %s/%s: %s", ats_type, identifier, connect_error)
         record_failure(db_conn, ats_type, identifier, started_at, sync_run_id, err)
 
         return {
