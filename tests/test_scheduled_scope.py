@@ -1,8 +1,10 @@
 """--scope for the scheduled batch: which employers a run syncs and which it alerts on."""
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
 
+from api.database import get_db_connection
 from ingestion import scheduled
 from ingestion.scheduled import parse_args, scheduled_targets, scoped_targets
 
@@ -14,7 +16,7 @@ OTHERS = [
 TARGETS = WORKDAY + OTHERS
 
 
-def run_batch(monkeypatch, tmp_path, argv, run_number=1, statuses=None, successes=None, known=""):
+def run_batch(monkeypatch, tmp_path, argv, attempts=None, statuses=None, successes=None, known=""):
     """Runs scheduled.main() with fakes; returns (exit code, synced employer names, breach keys)."""
     now = datetime.now(timezone.utc)
     synced = []
@@ -25,11 +27,11 @@ def run_batch(monkeypatch, tmp_path, argv, run_number=1, statuses=None, successe
 
     monkeypatch.setattr(scheduled, "load_target_companies", lambda: TARGETS)
     monkeypatch.setattr(scheduled, "sync_company", fake_sync)
+    monkeypatch.setattr(scheduled, "last_attempts", lambda: attempts or {})
     monkeypatch.setattr(scheduled, "last_successes",
                         lambda: successes if successes is not None else {(t["ats"], t["identifier"]): now for t in TARGETS})
     output = tmp_path / "job-output"
     output.write_text("")  # main() appends, as GitHub's step output file does; keep runs within one test apart
-    monkeypatch.setenv("GITHUB_RUN_NUMBER", str(run_number))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("KNOWN_DEGRADED_PROVIDERS", known)
     code = scheduled.main(argv)
@@ -53,28 +55,72 @@ def test_scoped_targets_partition_the_registry():
     assert scoped_targets(TARGETS, "non-workday") == OTHERS
 
 
-@pytest.mark.parametrize("run_number", [1, 2, 3, 4, 7, 100])
-def test_workday_rotation_is_the_same_four_tenants_with_or_without_other_providers(run_number):
-    rotated_all = [t for t in scheduled_targets(scoped_targets(TARGETS, "all"), run_number) if t["ats"] == "workday"]
-    rotated_workday = scheduled_targets(scoped_targets(TARGETS, "workday"), run_number)
-    assert len(rotated_workday) == 4
-    assert rotated_workday == rotated_all
+NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
+
+
+def names(targets):
+    return [t["name"] for t in targets]
+
+
+def test_the_longest_waiting_third_of_workday_is_due_in_every_scope_that_includes_it():
+    attempts = {("workday", t["identifier"]): NOW - timedelta(hours=i) for i, t in enumerate(WORKDAY)}
+    del attempts[("workday", "tenant02")]  # never attempted: goes first
+    expected = ["Workday02", "Workday09", "Workday10", "Workday11"]
+    assert names(scheduled_targets(WORKDAY, attempts)) == expected
+    assert names(scheduled_targets(TARGETS, attempts)) == expected + names(OTHERS)
+    assert scheduled_targets(OTHERS, attempts) == OTHERS
 
 
 def test_three_consecutive_workday_runs_cover_every_tenant_once():
-    due = [t["identifier"] for run in (1, 2, 3) for t in scheduled_targets(scoped_targets(TARGETS, "workday"), run)]
-    assert sorted(due) == sorted(t["identifier"] for t in WORKDAY)
+    attempts, due = {}, []
+    for run in range(3):
+        batch = scheduled_targets(WORKDAY, attempts)
+        attempts.update({("workday", t["identifier"]): NOW + timedelta(hours=run) for t in batch})
+        due += names(batch)
+    assert sorted(due) == names(WORKDAY)
 
 
-def test_non_workday_scope_runs_every_other_employer_on_every_run():
-    for run in (1, 2, 3):
-        assert scheduled_targets(scoped_targets(TARGETS, "non-workday"), run) == OTHERS
+def test_a_time_slot_that_always_fails_does_not_starve_the_same_employers():
+    # Three runs a day, and the runner is asleep for every morning one: it records nothing.
+    attempts, synced = {}, []
+    for run in range(9):
+        batch = scheduled_targets(WORKDAY, attempts)
+        if run % 3 != 1:
+            attempts.update({("workday", t["identifier"]): NOW + timedelta(hours=8 * run) for t in batch})
+            synced += names(batch)
+    assert {name: synced.count(name) for name in synced} == dict.fromkeys(names(WORKDAY), 2)
+
+
+def test_last_attempts_counts_failures_and_puts_cooldowns_last():
+    try:
+        conn = get_db_connection()
+    except Exception:
+        pytest.skip("PostgreSQL unavailable")
+    prefix = "attempts-" + uuid4().hex[:10]
+    failed, cooling = prefix + "-failed", prefix + "-cooling"
+    retry_at = NOW + timedelta(hours=12)
+    try:
+        with conn.cursor() as cur:
+            cur.executemany("""INSERT INTO sync_runs (source_name, company_identifier, status, started_at)
+                               VALUES ('workday', %s, %s, %s)""",
+                            [(failed, "success", NOW - timedelta(days=2)), (failed, "failed", NOW), (cooling, "failed", NOW)])
+            cur.execute("INSERT INTO ingestion_cooldowns VALUES ('workday', %s, %s)", (cooling, retry_at))
+        conn.commit()
+        attempts = scheduled.last_attempts()
+        assert attempts[("workday", failed)] == NOW and attempts[("workday", cooling)] == retry_at
+    finally:
+        conn.rollback()
+        with conn.cursor() as cur:
+            for table in ("ingestion_cooldowns", "sync_runs"):
+                cur.execute(f"DELETE FROM {table} WHERE company_identifier LIKE %s", (prefix + "%",))
+        conn.commit()
+        conn.close()
 
 
 @pytest.mark.parametrize(("argv", "expected"), [
-    ([], {"Workday00", "Workday03", "Workday06", "Workday09", "Greenhouse Co", "Shopify"}),
-    (["--scope", "all"], {"Workday00", "Workday03", "Workday06", "Workday09", "Greenhouse Co", "Shopify"}),
-    (["--scope", "workday"], {"Workday00", "Workday03", "Workday06", "Workday09"}),
+    ([], {"Workday00", "Workday01", "Workday02", "Workday03", "Greenhouse Co", "Shopify"}),
+    (["--scope", "all"], {"Workday00", "Workday01", "Workday02", "Workday03", "Greenhouse Co", "Shopify"}),
+    (["--scope", "workday"], {"Workday00", "Workday01", "Workday02", "Workday03"}),
     (["--scope", "non-workday"], {"Greenhouse Co", "Shopify"}),
 ])
 def test_main_syncs_only_the_scoped_employers(monkeypatch, tmp_path, argv, expected):

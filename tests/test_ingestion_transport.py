@@ -110,10 +110,13 @@ def test_shopify_malformed_or_duplicate_board_rows_block_closures():
 def test_schedule_rotates_tenants_and_alerts_on_ratio_or_provider_staleness():
     targets = [{"ats": "workday", "identifier": str(i), "name": str(i)} for i in range(12)]
     other = {"ats": "shopify", "identifier": "shopify", "name": "Shopify"}
-    groups = [scheduled_targets(targets + [other], run) for run in (1, 2, 3)]
+    now = datetime.now(timezone.utc)
+    groups, attempts = [], {}
+    for _ in range(3):
+        groups.append(scheduled_targets(targets + [other], attempts))
+        attempts.update({(t["ats"], t["identifier"]): now for t in groups[-1]})
     assert all(len(group) == 5 and other in group for group in groups)
     assert sorted(t["identifier"] for group in groups for t in group if t != other) == sorted(t["identifier"] for t in targets)
-    now = datetime.now(timezone.utc)
     targets.append(other)
     times = {(t["ats"], t["identifier"]): now for t in targets}
     results = [{"ats": "workday", "status": "failed"}] * 3 + [{"ats": "workday", "status": "success"}] * 7
@@ -139,7 +142,7 @@ def test_hosted_schedule_warns_for_workday_without_diluting_new_outages(
     statuses = {"workday": "cooldown", "greenhouse": "success", "ashby": ashby_status}
     monkeypatch.setattr(scheduled, "sync_company", lambda t: {"company": t["name"], "status": statuses[t["ats"]]})
     output = tmp_path / "job-output"
-    monkeypatch.setenv("GITHUB_RUN_NUMBER", "1")
+    monkeypatch.setattr(scheduled, "last_attempts", dict)
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     monkeypatch.setenv("KNOWN_DEGRADED_PROVIDERS", " Workday, ")
     assert scheduled.main() == exit_code
@@ -147,10 +150,9 @@ def test_hosted_schedule_warns_for_workday_without_diluting_new_outages(
     assert output.read_text().strip() == "breaches=" + expected_keys
 
 
-def test_only_known_provider_with_no_due_tenant_stays_warning_only():
+def test_only_known_provider_with_no_results_stays_warning_only():
     targets = [{"ats": "workday", "identifier": "tenant", "name": "Tenant"}]
     now = datetime.now(timezone.utc)
-    assert not scheduled_targets(targets, 2)
     breaches, warnings, stale = assess(targets, [], {}, now, {"workday"})
     assert breaches == {} and warnings and stale == targets
     assert "empty-batch" in assess([], [], {}, now, {"workday"})[0]

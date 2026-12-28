@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 import json
 import logging
+import math
 import os
 import sys
 
@@ -33,10 +34,29 @@ def scoped_targets(targets, scope):
     raise ValueError(f"Unknown scope {scope!r}; expected one of {', '.join(SCOPES)}")
 
 
-def scheduled_targets(targets, run_number):
-    workday = sorted(t["identifier"] for t in targets if t["ats"] == "workday")
-    due = set(workday[(run_number - 1) % 3::3])
+def scheduled_targets(targets, attempts):
+    """Every non-Workday employer, plus the third of the Workday employers that has waited longest.
+
+    Waiting is measured from the last recorded attempt, not the last success, so employers that
+    keep failing cannot crowd out the rest. A run that dies partway records nothing for the
+    employers it missed, which puts them first in the next run.
+    """
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    workday = sorted((t["identifier"] for t in targets if t["ats"] == "workday"),
+                     key=lambda identifier: (attempts.get(("workday", identifier), never), identifier))
+    due = set(workday[:math.ceil(len(workday) / 3)])
     return [t for t in targets if t["ats"] != "workday" or t["identifier"] in due]
+
+
+def last_attempts():
+    """When each Workday employer was last tried. One in cooldown counts from when it may be retried."""
+    with closing(get_db_connection()) as conn, conn.cursor() as cur:
+        cur.execute("""SELECT source_name, company_identifier, max(attempted_at) FROM (
+                           SELECT source_name, company_identifier, started_at AS attempted_at FROM sync_runs
+                           UNION ALL
+                           SELECT source_name, company_identifier, retry_at FROM ingestion_cooldowns
+                       ) attempts WHERE source_name = 'workday' GROUP BY 1, 2""")
+        return {(source, identifier): stamp for source, identifier, stamp in cur}
 
 
 def last_successes():
@@ -83,7 +103,7 @@ def parse_args(argv):
     parser.add_argument(
         "--scope", choices=SCOPES, default="all",
         help="Employers this run syncs and alerts on: all (default), workday, or non-workday. "
-             "Workday employers rotate a third per run in every scope that includes them.",
+             "Each run syncs the third of the Workday employers that has waited longest.",
     )
     return parser.parse_args(argv)
 
@@ -92,7 +112,7 @@ def main(argv=()):
     # argv defaults to no arguments (scope "all") so direct calls never read the caller's sys.argv.
     scope = parse_args(list(argv)).scope
     targets = scoped_targets(load_target_companies(), scope)
-    due = scheduled_targets(targets, int(os.environ["GITHUB_RUN_NUMBER"]))
+    due = scheduled_targets(targets, last_attempts() if any(t["ats"] == "workday" for t in targets) else {})
     results = []
     for target in due:
         try:
