@@ -1,6 +1,6 @@
-# Why Workday will run on a self-hosted runner
+# Why Workday runs on a self-hosted runner
 
-**Status** — Planned
+**Status** — Implemented
 
 ## Context
 
@@ -34,7 +34,13 @@ The Mac avoids additional hosting costs, but Workday refreshes
 depend on it being awake and online. A private repository limits
 which workflows can execute on the machine.
 
+A runner that is off cannot report its own absence, so the hosted
+ingestion run watches its results: if more than 30% of Workday
+employers go 72 hours without a successful sync, it opens an
+incident. The site stops showing unconfirmed jobs after 7 days.
+
 ## Evidence
 
 [Hosted runner diagnostic](https://github.com/imabhi25/RoleRadar/actions/runs/46711547930) ·
-[Workday client](../../ingestion/clients/workday.py)
+[Workday client](../../ingestion/clients/workday.py) ·
+[Runner watch](../../ingestion/scheduled.py)
