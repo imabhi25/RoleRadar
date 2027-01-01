@@ -28,7 +28,7 @@ def get_companies_list():
     """
     query = f"""
     {get_target_postings_cte()}
-    SELECT 
+    SELECT
         c.id,
         c.name,
         c.logo_url,
@@ -71,7 +71,7 @@ def get_company_detail(company_name: str):
     reject_nul(company_name)
     query = f"""
     {get_target_postings_cte()}
-    SELECT 
+    SELECT
         c.id,
         c.name,
         c.logo_url,
