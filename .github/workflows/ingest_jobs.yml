@@ -2,7 +2,8 @@ name: Ingest Jobs (Production)
 
 on:
   schedule:
-    - cron: '0 */3 * * *'
+    # Off the hour: GitHub delays or drops scheduled runs most at minute 0.
+    - cron: '23 */3 * * *'
   workflow_dispatch:
     inputs:
       probe_workday:
@@ -55,12 +56,11 @@ jobs:
           PYTHON
 
       # Workday blocks GitHub-hosted runners; its employers run from the private roleradar-ingestion repository.
+      # This run still alerts if they go 72 hours without a successful sync.
       - name: Ingest Direct ATS Targets
         id: sync
         if: ${{ !inputs.probe_workday }}
         env:
-          # Remove when Workday moves to approved egress.
-          KNOWN_DEGRADED_PROVIDERS: workday
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           python -m ingestion.scheduled --scope non-workday

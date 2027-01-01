@@ -23,7 +23,7 @@ def scoped_targets(targets, scope):
 
     The scope decides which employers the run syncs and is accountable for: staleness and
     breaches are judged only over these, so a Workday-only run does not alert on other
-    providers and vice versa.
+    providers. A non-Workday run additionally watches for a silent Workday runner (assess_watched).
     """
     if scope == "all":
         return list(targets)
@@ -110,6 +110,24 @@ def assess(targets, results, successes, now, known_degraded=()):
     return breaches, warnings, stale
 
 
+def assess_watched(targets, successes, now):
+    """Breaches for Workday employers that a separate runner syncs and this run only watches.
+
+    That runner cannot report its own absence, so the hosted run checks the results it leaves in the database.
+    72 hours allows a few missed daily refreshes and still warns days before the API stops serving unconfirmed
+    jobs (STALE_SOURCE_DAYS, 7 by default). More than 30% stale is a breach, as for the providers a run syncs.
+    """
+    cutoff = now - timedelta(hours=72)
+    never = datetime.min.replace(tzinfo=timezone.utc)
+    stale = [t["name"] for t in targets if (successes.get((t["ats"], t["identifier"])) or never) < cutoff]
+    if len(stale) * 10 <= len(targets) * 3:
+        return {}
+    return {"runner-stale/workday": (
+        f"workday: {len(stale)}/{len(targets)} employers without a successful sync for 72 hours; "
+        f"check the self-hosted runner. Affected: {', '.join(stale)}."
+    )}
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Scheduled production ingestion batch.")
     parser.add_argument(
@@ -123,7 +141,8 @@ def parse_args(argv):
 def main(argv=()):
     # argv defaults to no arguments (scope "all") so direct calls never read the caller's sys.argv.
     scope = parse_args(list(argv)).scope
-    targets = scoped_targets(load_target_companies(), scope)
+    registry = load_target_companies()
+    targets = scoped_targets(registry, scope)
     due = scheduled_targets(targets, last_attempts() if any(t["ats"] == "workday" for t in targets) else {})
     results = []
     for target in due:
@@ -134,7 +153,10 @@ def main(argv=()):
             result = {"company": target["name"], "status": "failed", "error_message": str(err)}
         results.append({**result, "ats": target["ats"]})
     known = {p.strip().lower() for p in os.getenv("KNOWN_DEGRADED_PROVIDERS", "").split(",") if p.strip()}
-    breaches, warnings, stale = assess(targets, results, last_successes(), datetime.now(timezone.utc), known)
+    successes, now = last_successes(), datetime.now(timezone.utc)
+    breaches, warnings, stale = assess(targets, results, successes, now, known)
+    if scope == "non-workday":
+        breaches.update(assess_watched(scoped_targets(registry, "workday"), successes, now))
     for warning in warnings:
         print(f"::warning::{warning}")
     if output := os.getenv("GITHUB_OUTPUT"):
