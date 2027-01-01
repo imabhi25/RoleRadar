@@ -1,5 +1,6 @@
 import { stripDecorativeEmoji } from "./stripEmoji";
 import DOMPurify, { type Config } from "dompurify";
+import { isValidHttpUrl } from "./applyUrls";
 
 /**
  * Regex matching standard HTML element tags to distinguish genuine HTML markup
@@ -988,6 +989,79 @@ function processAndExtractSections(
   };
 }
 
+const BARE_URL_REGEX = /\bhttps?:\/\/[^\s<>()[\]"'`]+/gi;
+const SKIP_LINKIFY_TAGS = new Set(["A", "CODE", "PRE", "SCRIPT", "STYLE"]);
+
+/**
+ * Turns bare http(s):// URLs inside sanitized HTML text nodes into clickable links
+ * that open in a new tab with rel="noopener noreferrer", without touching existing
+ * <a> elements, code blocks, or HTML attributes.
+ */
+function linkifyBareUrls(html: string): string {
+  if (!html || !/https?:\/\//i.test(html) || typeof DOMParser === "undefined") {
+    return html;
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    const parent = current.parentElement;
+    if (
+      current.nodeValue &&
+      /https?:\/\//i.test(current.nodeValue) &&
+      (!parent || !parent.closest("a, code, pre, script, style")) &&
+      (!parent || !SKIP_LINKIFY_TAGS.has(parent.tagName))
+    ) {
+      textNodes.push(current as Text);
+    }
+    current = walker.nextNode();
+  }
+
+  for (const node of textNodes) {
+    const text = node.nodeValue || "";
+    BARE_URL_REGEX.lastIndex = 0;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let changed = false;
+    const frag = doc.createDocumentFragment();
+
+    while ((match = BARE_URL_REGEX.exec(text)) !== null) {
+      let url = match[0];
+      let trailing = "";
+      while (url.length > 0 && /[.,;:!?)]$/.test(url)) {
+        trailing = url.slice(-1) + trailing;
+        url = url.slice(0, -1);
+      }
+      if (!isValidHttpUrl(url)) continue;
+
+      if (match.index > lastIndex) {
+        frag.appendChild(doc.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const anchor = doc.createElement("a");
+      anchor.setAttribute("href", url);
+      anchor.setAttribute("target", "_blank");
+      anchor.setAttribute("rel", "noopener noreferrer");
+      anchor.textContent = url;
+      frag.appendChild(anchor);
+      if (trailing) {
+        frag.appendChild(doc.createTextNode(trailing));
+      }
+      lastIndex = match.index + match[0].length;
+      changed = true;
+    }
+
+    if (changed) {
+      if (lastIndex < text.length) {
+        frag.appendChild(doc.createTextNode(text.slice(lastIndex)));
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+  }
+
+  return doc.body.innerHTML;
+}
+
 /**
  * Sanitizes, normalizes, and extracts structured sections from a job description.
  *
@@ -1014,7 +1088,7 @@ export function parseAndSanitizeJobDescription(
 
   // Sanitize with DOMPurify
   const sanitized = DOMPurify.sanitize(preprocessed, DOMPURIFY_CONFIG);
-  const cleanHtml = typeof sanitized === "string" ? sanitized : String(sanitized);
+  const cleanHtml = linkifyBareUrls(typeof sanitized === "string" ? sanitized : String(sanitized));
 
   // Decorative emoji are dropped for display (before heading detection, so "🌴 Benefits" is just "Benefits")
   const withoutEmoji = stripDecorativeEmoji(cleanHtml);

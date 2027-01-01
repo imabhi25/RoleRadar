@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, type SourceStatus } from "../api/client";
 import { formatPostedDate, formatSource } from "../utils/formatters";
 
@@ -34,8 +34,6 @@ function resolveSloHours(source: SourceStatus): number {
 export const SourceStatusNote: React.FC<SourceStatusNoteProps> = ({ variant = "compact" }) => {
   const [sources, setSources] = useState<SourceStatus[] | "unavailable" | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [expanded, setExpanded] = useState(false);
-  const detailsId = useId();
   const abortRef = useRef<AbortController | null>(null);
 
   const loadStatus = useCallback(() => {
@@ -96,28 +94,7 @@ export const SourceStatusNote: React.FC<SourceStatusNoteProps> = ({ variant = "c
   if (sources === null) return null;
   if (sources === "unavailable") {
     if (variant === "compact") {
-      return (
-        <div className="source-status source-status--compact source-status--neutral" role="status" data-status="unavailable">
-          <button
-            type="button"
-            className="source-status-toggle"
-            aria-expanded={expanded}
-            aria-controls={detailsId}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            <span className="source-status-dot source-status-dot--neutral" aria-hidden="true" />
-            <span className="source-status-summary">Source status unavailable</span>
-            <svg className={`source-status-chevron${expanded ? " is-expanded" : ""}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-          {expanded && (
-            <div id={detailsId} className="source-status-details">
-              <p>Source refresh status unavailable.</p>
-            </div>
-          )}
-        </div>
-      );
+      return null;
     }
     return (
       <div className="source-status source-status--neutral" role="status" data-status="unavailable">
@@ -203,13 +180,6 @@ export const SourceStatusNote: React.FC<SourceStatusNoteProps> = ({ variant = "c
       ? "source-status-badge--warning"
       : "source-status-badge--neutral";
 
-  const dotToneClass =
-    bannerStatus === "healthy"
-      ? "source-status-dot--healthy"
-      : bannerStatus === "degraded" || bannerStatus === "stale"
-      ? "source-status-dot--warning"
-      : "source-status-dot--neutral";
-
   const badgeLabel =
     bannerStatus === "healthy"
       ? "All sources healthy"
@@ -272,57 +242,12 @@ export const SourceStatusNote: React.FC<SourceStatusNoteProps> = ({ variant = "c
   );
 
   if (variant === "compact") {
+    if (!latest || !relativeTime) return null;
     return (
-      <div className={`source-status source-status--compact ${toneClass}`} role="status" data-status={bannerStatus}>
-        <button
-          type="button"
-          className="source-status-toggle"
-          aria-expanded={expanded}
-          aria-controls={detailsId}
-          onClick={() => setExpanded((prev) => !prev)}
-        >
-          <span className={`source-status-dot ${dotToneClass}`} aria-hidden="true" />
-          <span className="source-status-summary">
-            {sources.length === 0 ? (
-              "Source status unavailable"
-            ) : delayedCount > 0 ? (
-              <>
-                {latest ? (
-                  <>Updated <time dateTime={latest.toISOString()} title={refreshDate.format(latest)}>{relativeTime}</time></>
-                ) : (
-                  "No refresh yet"
-                )}
-                {" · "}
-                {delayedCount} {delayedCount === 1 ? "source" : "sources"} delayed
-              </>
-            ) : bannerStatus === "healthy" && latest ? (
-              <>
-                Updated <time dateTime={latest.toISOString()} title={refreshDate.format(latest)}>{relativeTime}</time>
-                {" · All sources healthy"}
-              </>
-            ) : latest ? (
-              <>
-                Updated <time dateTime={latest.toISOString()} title={refreshDate.format(latest)}>{relativeTime}</time>
-                {" · Source status incomplete"}
-              </>
-            ) : (
-              "No successful source refresh recorded yet."
-            )}
-          </span>
-          <svg className={`source-status-chevron${expanded ? " is-expanded" : ""}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </button>
-        {expanded && (
-          <div id={detailsId} className="source-status-details">
-            <p className="source-status-timestamp">
-              {latest ? (
-                <>Latest successful source refresh on <time dateTime={latest.toISOString()}>{refreshDate.format(latest)}</time></>
-              ) : "No successful source refresh recorded yet."}
-            </p>
-            {detailsBody}
-          </div>
-        )}
+      <div className="source-status source-status--compact source-status--quiet" role="status" data-status={bannerStatus}>
+        <span className="source-status-summary">
+          Updated <time dateTime={latest.toISOString()} title={refreshDate.format(latest)}>{relativeTime}</time>
+        </span>
       </div>
     );
   }
@@ -336,7 +261,11 @@ export const SourceStatusNote: React.FC<SourceStatusNoteProps> = ({ variant = "c
         </span>
         <p className="source-status-timestamp">
           {latest ? (
-            <>Latest successful source refresh on <time dateTime={latest.toISOString()}>{refreshDate.format(latest)}</time></>
+            <>
+              Updated <time dateTime={latest.toISOString()} title={refreshDate.format(latest)}>{relativeTime}</time>
+              {delayedCount > 0 ? ` · ${delayedCount} ${delayedCount === 1 ? "source" : "sources"} delayed` : ""}
+              {` · Latest successful source refresh on ${refreshDate.format(latest)}`}
+            </>
           ) : "No successful source refresh recorded yet."}
         </p>
       </div>

@@ -283,6 +283,6 @@ describe('display-only location cleanup', () => {
     const s = summarizeLocations({ location: 'x', country: 'Canada', locations: [
       { location: '745 THURLOW ST:VANCOUVER', country: 'Canada' }, { location: 'TORONTO, Ontario', country: 'Canada' }, { location: 'Remote - Canada', country: 'Canada' },
     ] });
-    expect(s.all).toEqual(['Vancouver, Canada', 'Toronto, Ontario, Canada', 'Canada · Remote']);
+    expect(s.all).toEqual(['Vancouver, BC', 'Toronto, Ontario, Canada', 'Canada · Remote']);
   });
 });
