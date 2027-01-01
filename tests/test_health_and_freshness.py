@@ -26,6 +26,8 @@ from psycopg2.extras import Json
 
 import api.database as database
 import api.main as main
+from api.job_filters import RECOMMENDED_RANK_SQL
+from api.routes import stats
 from api.database import get_db_connection
 from api.main import app
 from ingestion.normalizer import is_user_facing_location_eligible, normalize_job_locations
@@ -58,7 +60,7 @@ def _api(conn):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch("api.main.get_db_cursor", cursor):
+    with patch("api.database.get_db_cursor", cursor):
         yield TestClient(app)
 
 
@@ -172,7 +174,7 @@ def test_source_with_only_old_successes_is_stale_not_healthy(conn):
     row = _status(conn, source)
     assert row["status"] == "stale"
     assert row["companies_ok"] == 2 and row["companies_degraded"] == 0 and row["companies_stale"] == 2
-    assert row["freshness_slo_hours"] == main.SOURCE_FRESHNESS_SLO_HOURS == 24
+    assert row["freshness_slo_hours"] == stats.SOURCE_FRESHNESS_SLO_HOURS == 24
 
 
 def test_one_employer_outside_the_slo_makes_the_whole_source_stale(conn):
@@ -210,7 +212,7 @@ def test_the_slo_threshold_is_configurable(conn, monkeypatch):
     with conn.cursor() as cur:
         _sync(cur, source, "a", "success", hours_ago=13)
     assert _status(conn, source)["status"] == "healthy"          # 13h < 24h default
-    monkeypatch.setattr(main, "SOURCE_FRESHNESS_SLO_HOURS", 12)
+    monkeypatch.setattr(stats, "SOURCE_FRESHNESS_SLO_HOURS", 12)
     row = _status(conn, source)
     assert row["status"] == "stale" and row["freshness_slo_hours"] == 12
 
@@ -332,7 +334,7 @@ def test_a_verified_internship_outranks_senior_words_in_its_title(conn):
         _job(cur, cid, name + "senior_mgr", title="Senior Engineering Manager", role="full_time", days_old=0)
         _job(cur, cid, name + "ca_mid", title="Software Engineer", role="full_time", days_old=1)
         _job(cur, cid, name + "newgrad_lead", title="Tech Lead, New Grad", role="new_grad", days_old=0)
-        cur.execute(f"SELECT jp.job_id, {main.RECOMMENDED_RANK_SQL} FROM job_postings jp "
+        cur.execute(f"SELECT jp.job_id, {RECOMMENDED_RANK_SQL} FROM job_postings jp "
                     "JOIN locations l ON l.id = jp.location_id WHERE jp.company_id = %s", (cid,))
         buckets = {job_id[len(name):]: bucket for job_id, bucket in cur.fetchall()}
     assert buckets == {"tpm_intern": 1, "lead_coop": 1, "ca_mid": 3, "senior_mgr": 7,
@@ -403,8 +405,8 @@ def test_stats_endpoints_are_cacheable(conn, path):
     with _api(conn) as client:
         response = client.get(path)
     assert response.status_code == 200
-    assert response.headers["cache-control"] == main.STATS_CACHE_CONTROL
-    assert "s-maxage=" in main.STATS_CACHE_CONTROL and "stale-while-revalidate=" in main.STATS_CACHE_CONTROL
+    assert response.headers["cache-control"] == stats.STATS_CACHE_CONTROL
+    assert "s-maxage=" in stats.STATS_CACHE_CONTROL and "stale-while-revalidate=" in stats.STATS_CACHE_CONTROL
 
 
 def test_failed_stats_responses_are_not_cached():
@@ -412,10 +414,10 @@ def test_failed_stats_responses_are_not_cached():
     def broken():
         raise psycopg2.OperationalError("down")
         yield  # pragma: no cover
-    with patch("api.main.get_db_cursor", broken):
+    with patch("api.database.get_db_cursor", broken):
         response = TestClient(app).get("/api/stats/skills")
     assert response.status_code == 500
-    assert main.STATS_CACHE_CONTROL != response.headers.get("cache-control")
+    assert stats.STATS_CACHE_CONTROL != response.headers.get("cache-control")
 
 
 def test_job_list_is_not_given_a_shared_cache_policy(conn):

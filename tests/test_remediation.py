@@ -112,7 +112,7 @@ def test_public_api_preserves_old_distinct_jobs_and_all_countries(conn):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch('api.main.get_db_cursor', cursor):
+    with patch('api.database.get_db_cursor', cursor):
         client = TestClient(app)
         response = client.get('/api/jobs', params={'freshness':'all','company':name, 'country': 'Canada'})
         assert response.status_code == 200, response.text
@@ -248,7 +248,7 @@ def test_logo_bytes_survive_missing_worker_files(conn, tmp_path):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch('api.main.get_db_cursor',cursor):
+    with patch('api.database.get_db_cursor',cursor):
         response = TestClient(app).get(f'/api/company-logos/{cid}')
         assert response.status_code == 200
         assert response.content == svg
@@ -279,7 +279,7 @@ def test_source_status_reports_degraded_sources_without_error_text(conn):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch('api.main.get_db_cursor', cursor):
+    with patch('api.database.get_db_cursor', cursor):
         response = TestClient(app).get('/api/sources/status')
         official = TestClient(app).get('/api/sources/status?official_only=true')
     assert response.status_code == 200
@@ -294,7 +294,7 @@ def test_source_status_reports_degraded_sources_without_error_text(conn):
 
 
 def test_duplicate_suppression_uses_hashable_keys_not_one_or_condition():
-    from api.main import get_deduplication_sql_predicate
+    from api.visibility import get_deduplication_sql_predicate
 
     sql = get_deduplication_sql_predicate("jp")
     assert sql.count("NOT EXISTS") == 2          # one per identity key, so each can be a hash anti join

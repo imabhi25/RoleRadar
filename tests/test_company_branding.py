@@ -83,7 +83,7 @@ class TestCompanyBrandingSystem(unittest.TestCase):
         self.assertEqual(params[1], "/logos/linear.svg")
         self.assertEqual(params[3], "verified")
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_api_companies_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
@@ -102,7 +102,7 @@ class TestCompanyBrandingSystem(unittest.TestCase):
         self.assertEqual(data[1]["logo_status"], "unresolved")
         self.assertIsNone(data[1]["logo_url"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_api_single_company_detail_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (

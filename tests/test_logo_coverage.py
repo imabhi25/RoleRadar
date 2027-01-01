@@ -108,7 +108,7 @@ def test_logo_bytes_are_persisted_in_postgres_and_served_by_the_api(conn):
     def cursor():
         with conn.cursor() as c:
             yield c
-    with patch("api.main.get_db_cursor", cursor):
+    with patch("api.database.get_db_cursor", cursor):
         response = TestClient(app).get(url)
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/svg+xml"

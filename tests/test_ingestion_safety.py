@@ -261,7 +261,7 @@ def _api(conn):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch("api.main.get_db_cursor", cursor):
+    with patch("api.database.get_db_cursor", cursor):
         yield TestClient(app)
 
 
