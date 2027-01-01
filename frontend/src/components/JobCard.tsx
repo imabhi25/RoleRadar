@@ -18,9 +18,11 @@ interface JobCardProps {
   preferredCountries?: string[];
   /** Cities/regions in the active Location filter: takes highest priority for multi-location cards. */
   preferredLocations?: string[];
+  /** Number of identical openings collapsed into this card (shown when > 1). */
+  openingCount?: number;
 }
 
-export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false, preferredCountries, preferredLocations }) => {
+export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false, preferredCountries, preferredLocations, openingCount = 1 }) => {
   // With a country or location filter active, a multi-location job leads with the location matching it
   // (e.g. Toronto, ON for Canada) instead of whichever location the employer listed first (e.g. Eagan, MN).
   const locations = summarizeLocations(job, {
@@ -111,8 +113,13 @@ export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false
             </h3>
           </div>
 
-          {/* Company Name */}
-          <div className="job-card-company">{job.company}</div>
+          {/* Company Name + optional multiple-openings count */}
+          <div className="job-card-company-row">
+            <div className="job-card-company">{job.company}</div>
+            {openingCount > 1 && (
+              <span className="job-card-openings">{openingCount} openings</span>
+            )}
+          </div>
 
           {/* Location • Salary, when supplied • Posted age */}
           {metaItems.length > 0 && (
@@ -146,6 +153,8 @@ export const JobCard: React.FC<JobCardProps> = ({ job, onClick, selected = false
                     <time dateTime={item.isoDate} title={item.fullText}>
                       {item.text}
                     </time>
+                  ) : item.isLocation ? (
+                    <span className="meta-location-text">{item.text}</span>
                   ) : (
                     item.text
                   )}
