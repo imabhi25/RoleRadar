@@ -1,29 +1,29 @@
 # RoleRadar
 
-**98 employers** · **9 hiring platforms** · **~650 live jobs** · **1,900+ automated tests**
+RoleRadar aggregates software engineering postings across 98 Canadian and US employers into one fast search, putting Canadian co-ops, internships, and entry-level roles first.
 
-RoleRadar brings software engineering jobs from Canadian and US employers into one search, with Canadian co-ops, internships and entry-level roles first.
-
-**Why I built it** — As a co-op student, I wanted to find openings that fit my next work term without checking dozens of career pages.
-
-**[Live demo](https://roleradar-jobs.vercel.app/jobs)** · **[Market dashboard](https://roleradar-jobs.vercel.app/stats)** · **[CI results](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)**
+**[Live site](https://roleradar-jobs.vercel.app)** · **[Market dashboard](https://roleradar-jobs.vercel.app/stats)** · **[CI results](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)**
 
 [![CI](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/imabhi25/RoleRadar/actions/workflows/ci.yml)
+
+![RoleRadar live demo: Early-Career Canada view, opening a job, and switching filters](docs/screenshots/demo.gif)
+
+**98 employers** · **9 hiring platforms** · **1,900+ automated tests** — Built as a co-op student to find openings for my next work term without checking dozens of separate career pages.
+
+## How data is collected
+
+- **Direct ATS platforms (every 3 hours via GitHub Actions):** Greenhouse, Lever, Ashby, Amazon, Google, Shopify, Phenom, and SuccessFactors sync on a 3-hour schedule directly from official career pages.
+- **Workday employers (every 3 hours via a self-hosted Mac runner):** Workday blocks GitHub-hosted runner IPs, so Workday jobs load through a self-hosted runner on my Mac every 3 hours — which means Workday refreshes pause whenever the Mac is off.
+- **Outage safety:** Failed or partial fetches never wipe existing listings; removals require confirmation across runs.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     ATS["8 ATS platforms<br/>Greenhouse, Lever, Ashby, …"] --> GHA["GitHub Actions · every 3h<br/>adapters → normalize → upsert<br/>failed fetches keep jobs"]
-    WD["Workday<br/>12 employers"] -. "blocked" .-> GHA
-    WD -.-> Runner["Self-hosted runner<br/>planned"] -.-> DB
+    WD["Workday<br/>12 employers"] --> Runner["Self-hosted Mac runner · every 3h<br/>pauses when Mac is off"] --> DB
     GHA --> DB[(PostgreSQL)] --> API["FastAPI<br/>on Vercel"] --> UI["React + TypeScript<br/>on Vercel"]
-
-    classDef planned stroke-dasharray: 5 5
-    class Runner planned
 ```
-
-Dashed lines are not live yet: Workday is blocked from GitHub-hosted runners until it moves to the self-hosted runner ([decision record](docs/decisions/002-workday-runner.md)).
 
 ## My role and key decisions
 
@@ -36,8 +36,6 @@ I designed the PostgreSQL schema and wrote the Python pipeline that collects pos
 - **Made summaries verifiable.** I built [summaries from original posting excerpts](frontend/src/utils/postingSummary.ts) so applicants can check eligibility requirements in the employer's own words.
 
 - **Automated data quality checks.** I wrote regression and integration tests for ingestion failures, duplicate postings, compensation parsing, search behavior and job freshness.
-
-> Workday blocks GitHub-hosted runners, so I plan to move its 12 employers to a self-hosted runner. [Decision record](docs/decisions/002-workday-runner.md)
 
 ## Screenshots
 
@@ -223,3 +221,7 @@ npm run build
 ## Scope and data freshness
 
 RoleRadar links applicants to employer application pages; it does not submit applications. Source outages and incomplete metadata are expected: sync status is tracked, useful records are preserved during failed refreshes, and missing details remain absent rather than being invented. Summaries select source excerpts; Full Posting remains available for complete context. Listing counts change as employers publish and close roles.
+
+## License
+
+Released under the [MIT License](LICENSE).
