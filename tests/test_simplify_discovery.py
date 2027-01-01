@@ -307,7 +307,7 @@ def test_candidates_are_never_public_jobs_and_simplify_url_only_decorates_offici
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch("api.main.get_db_cursor", cursor):
+    with patch("api.database.get_db_cursor", cursor):
         client = TestClient(app)
         for name in (f"Nowhere {tag}", f"Pending {tag}"):
             assert client.get("/api/jobs", params={"q": name}).json()["total"] == 0

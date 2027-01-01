@@ -7,6 +7,7 @@ import {
   type OverviewStats,
 } from "../api/client";
 import { JobCard } from "./JobCard";
+import { groupDuplicatePostings } from "../utils/groupJobs";
 import { SourceStatusNote } from "./SourceStatusNote";
 import { JobFilters, NativeSelect, type SelectedFilters } from "./JobFilters";
 import { JobDetailModal } from "./JobDetailModal";
@@ -742,10 +743,14 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
             {!resultsPending && jobs.length > 0 && (
               <>
                 <div className="jobs-grid">
-                  {jobs.map((job) => (
+                  {groupDuplicatePostings(jobs, {
+                    countries: preferredCountries,
+                    locations: preferredLocations,
+                  }).map(({ job, openingCount, jobIds }) => (
                     <JobCard
                       key={job.job_id}
                       job={job}
+                      openingCount={openingCount}
                       onClick={(id) => {
                         // Clicking the job that is already open does nothing (it never toggles the pane closed)
                         if (id !== selectedJobId) onSelectJob(id);
@@ -755,7 +760,7 @@ export const JobExplorer: React.FC<JobExplorerProps> = ({
                           onSelectJob(id, { replace: true });
                         }
                       }}
-                      selected={showPane && job.job_id === selectedJobId}
+                      selected={showPane && Boolean(selectedJobId && jobIds.includes(selectedJobId))}
                       preferredCountries={preferredCountries}
                       preferredLocations={preferredLocations}
                     />

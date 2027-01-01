@@ -140,13 +140,34 @@ def test_workday_run_ignores_stale_non_workday_providers(monkeypatch, tmp_path):
     assert code == 1 and "provider-stale/shopify" in breaches and "provider-stale/greenhouse" in breaches
 
 
-def test_non_workday_run_ignores_failing_and_stale_workday(monkeypatch, tmp_path):
+def workday_successes(stale_count, age):
     now = datetime.now(timezone.utc)
-    successes = {(t["ats"], t["identifier"]): now for t in OTHERS}
+    successes = {(t["ats"], t["identifier"]): now for t in TARGETS}
+    successes.update({(t["ats"], t["identifier"]): now - age for t in WORKDAY[:stale_count]})
+    return successes
+
+
+def test_non_workday_run_never_syncs_workday_and_tolerates_short_runner_gaps(monkeypatch, tmp_path):
     code, synced, breaches = run_batch(monkeypatch, tmp_path, ["--scope", "non-workday"],
-                                       statuses={"workday": "failed"}, successes=successes)
+                                       statuses={"workday": "failed"},
+                                       successes=workday_successes(12, timedelta(hours=71)))
     assert code == 0 and breaches == "breaches=[]"
     assert not any(name.startswith("Workday") for name in synced)
+
+
+@pytest.mark.parametrize(("stale_count", "alerts"), [(0, False), (3, False), (4, True), (12, True)])
+def test_non_workday_run_alerts_when_the_workday_runner_goes_silent(monkeypatch, tmp_path, stale_count, alerts):
+    code, _, breaches = run_batch(monkeypatch, tmp_path, ["--scope", "non-workday"],
+                                  successes=workday_successes(stale_count, timedelta(hours=73)))
+    assert code == int(alerts)
+    assert breaches == ('breaches=["runner-stale/workday"]' if alerts else "breaches=[]")
+
+
+def test_non_workday_run_alerts_when_workday_never_succeeded(monkeypatch, tmp_path):
+    now = datetime.now(timezone.utc)
+    successes = {(t["ats"], t["identifier"]): now for t in OTHERS}
+    code, _, breaches = run_batch(monkeypatch, tmp_path, ["--scope", "non-workday"], successes=successes)
+    assert code == 1 and breaches == 'breaches=["runner-stale/workday"]'
 
 
 def test_workday_run_still_alerts_on_workday_unless_known_degraded(monkeypatch, tmp_path):

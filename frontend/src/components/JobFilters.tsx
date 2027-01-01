@@ -178,7 +178,7 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
       const label = opt ? opt.label : selectedFilters.freshness;
       chips.push({
         id: "freshness",
-        label: `Date: ${label}`,
+        label,
         onRemove: () => onFilterChange({ ...selectedFilters, freshness: "recent" }),
         ariaLabel: "Remove date posted filter",
       });
@@ -189,7 +189,7 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
       const countries = selectedFilters.country.join(", ");
       chips.push({
         id: "country",
-        label: `Country: ${countries}`,
+        label: countries,
         onRemove: () => onFilterChange({ ...selectedFilters, country: [] }, true),
         ariaLabel: `Remove country ${countries} filter (back to all countries)`,
       });
@@ -254,9 +254,10 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
       selectedFilters.experience_level.forEach((exp) => {
         const opt = EXPERIENCE_OPTIONS.find((o) => o.value === exp);
         const label = EXPERIENCE_LABELS[exp] ?? opt?.label ?? exp;
+        const shortLabel = exp === "entry" ? "Entry Level" : label;
         chips.push({
           id: `exp-${exp}`,
-          label: `Experience: ${label}`,
+          label: shortLabel,
           onRemove: () => handleExperienceToggle(exp),
           ariaLabel: `Remove experience ${label} filter`,
         });
@@ -325,39 +326,41 @@ export const JobFilters: React.FC<JobFiltersProps> = ({ filterOptions, selectedF
     <div className="job-search-toolbar">
       {/* On wide screens the search box lives in the navbar (a slot the app provides); elsewhere it stays here. */}
       {searchSlot ? createPortal(searchRow, searchSlot) : searchRow}
-      <div className="essential-filters" role="group" aria-label="Essential job filters">
-        <NativeSelect label="Location" value={locationValue} disabled={disabled} onChange={(value) => {
-          onFilterChange({ ...selectedFilters, location: value.startsWith("location:") ? [value.slice(9)] : [],
-            country: value.startsWith("country:") ? [value.slice(8)] : [] }, true);
-        }}>
-          <option value="">Location</option>
-          {geography > 1 && <option value="__multiple" disabled>Location ({geography})</option>}
-          <optgroup label="Countries">{countries.map((country) => <option key={country} value={`country:${country}`}>{country}</option>)}</optgroup>
-          <optgroup label="Cities and regions">{locations.map((location) => <option key={location} value={`location:${location}`}>{location}</option>)}</optgroup>
-        </NativeSelect>
-        <NativeSelect label="Job type" value={arrayValue(selectedFilters.role_type)} disabled={disabled}
-          onChange={(value) => onFilterChange({ ...selectedFilters, role_type: value ? [value] : [], term: [] }, true)}>
-          {choiceOptions(selectedFilters.role_type, ROLE_OPTIONS, "Job type")}
-        </NativeSelect>
-        <NativeSelect label="Experience" value={arrayValue(selectedFilters.experience_level)} disabled={disabled}
-          onChange={(value) => onFilterChange({ ...selectedFilters, experience_level: value ? [value] : [] }, true)}>
-          {choiceOptions(selectedFilters.experience_level, EXPERIENCE_OPTIONS, "Experience")}
-        </NativeSelect>
-        <NativeSelect label="Workplace" value={arrayValue(selectedFilters.workplace_type)} disabled={disabled}
-          onChange={(value) => onFilterChange({ ...selectedFilters, workplace_type: value ? [value] : [] }, true)}>
-          {choiceOptions(selectedFilters.workplace_type, WORKPLACE_OPTIONS, "Workplace")}
-        </NativeSelect>
-        <NativeSelect label="Date posted" value={selectedFilters.freshness} disabled={disabled}
-          onChange={(value) => onFilterChange({ ...selectedFilters, freshness: value as SelectedFilters["freshness"] }, true)}>
-          {DATE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "recent" && selectedFilters.freshness === "recent" ? "Date posted" : option.label}</option>)}
-        </NativeSelect>
+      <div className="filter-controls-row">
+        <div className="essential-filters" role="group" aria-label="Essential job filters">
+          <NativeSelect label="Location" value={locationValue} disabled={disabled} onChange={(value) => {
+            onFilterChange({ ...selectedFilters, location: value.startsWith("location:") ? [value.slice(9)] : [],
+              country: value.startsWith("country:") ? [value.slice(8)] : [] }, true);
+          }}>
+            <option value="">Location</option>
+            {geography > 1 && <option value="__multiple" disabled>Location ({geography})</option>}
+            <optgroup label="Countries">{countries.map((country) => <option key={country} value={`country:${country}`}>{country}</option>)}</optgroup>
+            <optgroup label="Cities and regions">{locations.map((location) => <option key={location} value={`location:${location}`}>{location}</option>)}</optgroup>
+          </NativeSelect>
+          <NativeSelect label="Job type" value={arrayValue(selectedFilters.role_type)} disabled={disabled}
+            onChange={(value) => onFilterChange({ ...selectedFilters, role_type: value ? [value] : [], term: [] }, true)}>
+            {choiceOptions(selectedFilters.role_type, ROLE_OPTIONS, "Job type")}
+          </NativeSelect>
+          <NativeSelect label="Experience" value={arrayValue(selectedFilters.experience_level)} disabled={disabled}
+            onChange={(value) => onFilterChange({ ...selectedFilters, experience_level: value ? [value] : [] }, true)}>
+            {choiceOptions(selectedFilters.experience_level, EXPERIENCE_OPTIONS, "Experience")}
+          </NativeSelect>
+          <NativeSelect label="Workplace" value={arrayValue(selectedFilters.workplace_type)} disabled={disabled}
+            onChange={(value) => onFilterChange({ ...selectedFilters, workplace_type: value ? [value] : [] }, true)}>
+            {choiceOptions(selectedFilters.workplace_type, WORKPLACE_OPTIONS, "Workplace")}
+          </NativeSelect>
+          <NativeSelect label="Date posted" value={selectedFilters.freshness} disabled={disabled}
+            onChange={(value) => onFilterChange({ ...selectedFilters, freshness: value as SelectedFilters["freshness"] }, true)}>
+            {DATE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.value === "recent" && selectedFilters.freshness === "recent" ? "Date posted" : option.label}</option>)}
+          </NativeSelect>
+        </div>
+        {activeChips.length > 0 && <div className="active-filters-row" role="region" aria-label="Active filters">
+          <div className="active-chips-wrap">{activeChips.map((chip) => <span key={chip.id} className="active-filter-chip">
+            <span className="chip-label">{chip.label}</span><button type="button" onClick={chip.onRemove} aria-label={chip.ariaLabel} className="chip-remove-btn"><span aria-hidden="true">✕</span></button>
+          </span>)}</div>
+          <button type="button" onClick={onReset} className="reset-filters-btn" aria-label="Reset all filters">Reset filters</button>
+        </div>}
       </div>
     </div>
-    {activeChips.length > 0 && <div className="active-filters-row" role="region" aria-label="Active filters">
-      <div className="active-chips-wrap">{activeChips.map((chip) => <span key={chip.id} className="active-filter-chip">
-        <span className="chip-label">{chip.label}</span><button type="button" onClick={chip.onRemove} aria-label={chip.ariaLabel} className="chip-remove-btn"><span aria-hidden="true">✕</span></button>
-      </span>)}</div>
-      <button type="button" onClick={onReset} className="reset-filters-btn" aria-label="Reset all filters">Reset filters</button>
-    </div>}
   </div>;
 };

@@ -100,7 +100,7 @@ def test_migration_clears_existing_bad_cache_and_stops_api_delivery(conn):
     def cursor():
         with conn.cursor() as cur:
             yield cur
-    with patch("api.main.get_db_cursor", cursor):
+    with patch("api.database.get_db_cursor", cursor):
         assert TestClient(app).get(f"/api/company-logos/{ids['Braze']}").status_code == 404
 
 

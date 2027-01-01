@@ -2,7 +2,8 @@
 import pytest
 from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
-from api.main import app, resolve_metro_regex, CANADIAN_METROS
+from api.job_filters import CANADIAN_METROS, resolve_metro_regex
+from api.main import app
 from tests.test_public_visibility import conn  # noqa: F401  (pytest fixture)
 
 client = TestClient(app)
@@ -58,7 +59,7 @@ def test_location_options_follow_the_public_results_population(conn):
         assert client.get("/api/jobs", params={"location": "Edmonton", "company": name}).json()["total"] == 1
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_location_filter_canadian_metro_sql(mock_get_db):
     """Regional Toronto search includes GTA regex matching both l.location and jp.locations with country='Canada'."""
     mock_cur = MagicMock()
@@ -91,7 +92,7 @@ def test_toronto_metro_regex_excludes_new_york():
         assert re.search(py_pattern, neg, re.IGNORECASE) is None, f"Expected {neg} to NOT match"
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_experience_level_filter_sql(mock_get_db):
     """Experience-level filters construct correct role_type and title regex predicates."""
     mock_cur = MagicMock()
@@ -108,7 +109,7 @@ def test_experience_level_filter_sql(mock_get_db):
         assert [level] in params
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_min_compensation_filter_sql(mock_get_db):
     """Min compensation checks both summaryComponents and compensationTiers with normalized periods and explicit currency."""
     mock_cur = MagicMock()
@@ -126,7 +127,7 @@ def test_min_compensation_filter_sql(mock_get_db):
     assert "CAD" in params
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_min_compensation_currency_inference(mock_get_db):
     """Min compensation infers CAD for country=Canada and USD for country=United States."""
     mock_cur = MagicMock()
@@ -155,7 +156,7 @@ def test_min_compensation_requires_currency_or_country():
     assert "compensation_currency" in res.json()["detail"]
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_location_commas_preserved_and_us_metros_sql(mock_get_db):
     """Preserve commas inside location values and resolve US metro regional queries."""
     mock_cur = MagicMock()
@@ -189,7 +190,7 @@ def test_location_commas_preserved_and_us_metros_sql(mock_get_db):
     assert " OR " in query_both
 
 
-@patch("api.main.get_db_cursor")
+@patch("api.database.get_db_cursor")
 def test_sponsorship_filter_sql(mock_get_db):
     """Sponsorship filter applies negation-aware matching and country-specific preservation."""
     mock_cur = MagicMock()
@@ -222,7 +223,7 @@ def test_sponsorship_filter_sql(mock_get_db):
 def test_sponsorship_classification_behavior():
     """Behavioral tests verifying negation-awareness, unknown defaults, and country requirements."""
     import re
-    from api.main import (
+    from api.job_filters import (
         POSITIVE_SPONSORSHIP_REGEX,
         NEGATION_SPONSORSHIP_REGEX,
         GENERAL_NOT_REQUIRED_REGEX,

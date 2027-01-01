@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { SourceStatusNote } from '../src/components/SourceStatusNote';
 import StatsView from '../src/components/StatsView';
 import { apiClient, type SourceStatus } from '../src/api/client';
@@ -201,7 +200,7 @@ describe('per-source refresh status', () => {
     expect(screen.getByText('Partial source freshness')).toBeInTheDocument();
   });
 
-  it('defaults to a one-line compact status that hides Partial source freshness until expanded', async () => {
+  it('defaults to a plain Updated X ago line on the jobs page without delayed-source details', async () => {
     vi.useRealTimers();
     const now = Date.now();
     const oneHourAgo = new Date(now - 60 * 60 * 1000).toISOString();
@@ -213,19 +212,15 @@ describe('per-source refresh status', () => {
     ]);
 
     render(<SourceStatusNote />);
-    const toggle = await screen.findByRole('button', { name: /Updated 1 hour ago · 2 sources delayed/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(/^Updated 1 hour ago$/);
+    expect(status).not.toHaveTextContent(/source/i);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByText('Partial source freshness')).not.toBeInTheDocument();
     expect(screen.queryByTestId('source-status-list')).not.toBeInTheDocument();
-
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('source-status-list')).toBeInTheDocument();
-    expect(screen.getByTestId('source-pill-workday')).toHaveTextContent('Workday · Degraded & stale');
-    expect(screen.getByTestId('source-degraded')).toHaveTextContent(/2 employers/);
   });
 
-  it('renders full source health details directly on the Stats page', async () => {
+  it('renders full source health details including delayed count on the Stats page', async () => {
     vi.spyOn(apiClient, 'getSourceStatus').mockResolvedValue([
       source({ source_name: 'lever' }),
       source({ source_name: 'workday', status: 'degraded', companies_degraded: 2, last_success_at: '2026-11-25T12:00:00Z' }),
@@ -239,6 +234,7 @@ describe('per-source refresh status', () => {
 
     render(<StatsView onBackToJobs={() => {}} onSkillClick={() => {}} />);
     expect(await screen.findByText('Partial source freshness')).toBeInTheDocument();
+    expect(screen.getByText(/1 source delayed/i)).toBeInTheDocument();
     expect(screen.getByTestId('source-status-list')).toBeInTheDocument();
     expect(screen.getByTestId('source-degraded')).toBeInTheDocument();
   });

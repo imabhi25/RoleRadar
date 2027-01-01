@@ -29,7 +29,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 1. Analytics Endpoints ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_overview_stats_success(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (6, 1, 2, 7, 4)
@@ -54,7 +54,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertNotIn("source_name = 'sample'", query)
         self.assertIn("last_refreshed_at", query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_overview_stats_with_last_refreshed_at(self, mock_get_db):
         refresh_dt = datetime(2026, 9, 28, 12, 0, 0, tzinfo=timezone.utc)
         mock_cur = MagicMock()
@@ -68,7 +68,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["total_companies"], 3)
         self.assertEqual(data["last_refreshed_at"], "2026-09-28T12:00:00Z")
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_country_stats_success(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
@@ -90,7 +90,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("known_country_postings AS", query)
         self.assertIn("loc.country IN ('United States', 'Canada')", query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_country_stats_empty_when_all_unknown(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = []
@@ -100,7 +100,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_skill_stats_success(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
@@ -120,7 +120,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 2. Job Explorer (/api/jobs) ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_default_pagination(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (1,)  # total count
@@ -175,7 +175,7 @@ class TestApiEndpoints(unittest.TestCase):
         resp = self.client.get("/api/jobs?offset=-1")
         self.assertEqual(resp.status_code, 422)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_filter_parameterized(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -195,7 +195,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("s_s.name ILIKE %s ESCAPE '\\'", count_query)
         self.assertEqual(count_params, ["%staff%", "%staff%", "%staff%", "%staff%", "staff", "%staff%"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_q_alias_identical_to_search(self, mock_get_db):
         """Verify that ?q=python and ?search=python produce identical queries."""
         mock_cur = MagicMock()
@@ -217,7 +217,7 @@ class TestApiEndpoints(unittest.TestCase):
         pattern = r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"
         self.assertEqual(params_q, [pattern, pattern, pattern, "python", pattern])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_leading_trailing_whitespace(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -236,7 +236,7 @@ class TestApiEndpoints(unittest.TestCase):
             ["%senior%", "%senior%", "%senior%", "%senior%", "senior", "%senior%", "%developer%", "%developer%", "%developer%", "%developer%", "developer", "%developer%"],
         )
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_repeated_spaces(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -254,7 +254,7 @@ class TestApiEndpoints(unittest.TestCase):
             ["%software%", "%software%", "%software%", "%software%", "software", "%software%", "%engineer%", "%engineer%", "%engineer%", "%engineer%", "engineer", "%engineer%"],
         )
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_mixed_case(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -276,7 +276,7 @@ class TestApiEndpoints(unittest.TestCase):
             folded = f"%{query_val.lower()}%"
             self.assertEqual(count_params, [folded, folded, folded, folded, query_val.lower(), folded])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_fields_title_company_skills(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -301,7 +301,7 @@ class TestApiEndpoints(unittest.TestCase):
         pattern = r"(?<![[:alnum:]_+#])python(?![[:alnum:]_+#])"
         self.assertEqual(count_params, [pattern, pattern, pattern, "python", pattern])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_reversed_token_order(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -327,7 +327,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("%engineer%", params_b)
         self.assertEqual(len(params_a), len(params_b))
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_percent_wildcard_escaped(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -344,7 +344,7 @@ class TestApiEndpoints(unittest.TestCase):
         # % must be escaped as \% inside like pattern %\%%
         self.assertEqual(count_params, ["%\\%%", "%\\%%", "%\\%%", "%\\%%", "%", "%\\%%"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_underscore_wildcard_escaped(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -361,7 +361,7 @@ class TestApiEndpoints(unittest.TestCase):
         # _ must be escaped as \_ inside like pattern %\_%
         self.assertEqual(count_params, ["%\\_%", "%\\_%", "%\\_%", "%\\_%", "_", "%\\_%"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_intern_word_aware(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -385,7 +385,7 @@ class TestApiEndpoints(unittest.TestCase):
             [r"\yintern(s|ship|ships)?\y", "%intern%", "%internal%", "%intern%", "%intern%", "%intern%"],
         )
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_zero_result_query(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -398,7 +398,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["total"], 0)
         self.assertEqual(data["jobs"], [])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_pagination_total_unaffected_by_multiple_skills(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (1,)
@@ -431,7 +431,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["total"], 1)
         self.assertEqual(len(data["jobs"]), 1)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_country_filter_parameterized(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -447,7 +447,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("LOWER(l.country) = LOWER(%s)", count_query)
         self.assertIn("Canada", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_company_filter_parameterized(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -463,7 +463,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("LOWER(c.name) = LOWER(%s)", count_query)
         self.assertIn("Linear", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_skill_filter_uses_exists_to_prevent_duplicate_rows(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -480,7 +480,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("LOWER(s_f.name) = LOWER(%s)", count_query)
         self.assertIn("Python", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_workplace_type_filter(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -502,7 +502,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("workplace_type", invalid_resp.json()["detail"])
         mock_cur.execute.assert_not_called()
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_multiple_filters_combine_with_and(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -530,7 +530,7 @@ class TestApiEndpoints(unittest.TestCase):
             ["%product%", "%product%", "%product%", "%product%", "product", "%product%", "Canada", "Canada", "Linear", "React", "remote"],
         )
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_role_type_filter(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -546,7 +546,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.role_type = %s", count_query)
         self.assertIn("internship", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_role_type_invalid_rejected(self, mock_get_db):
         mock_cur = MagicMock()
         mock_get_db.return_value = self._mock_db(mock_cur)
@@ -556,7 +556,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("role_type", response.json()["detail"])
         mock_cur.execute.assert_not_called()
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_go_word_aware(self, mock_get_db):
         """Test section D: word-aware matching for Go / Golang excluding go-to-market/go-live and substrings."""
         import re
@@ -600,7 +600,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn(r"\ygo[\s\-]to[\s\-]market\y|\ygo[\s\-]live\y", count_params)
         self.assertIn("LOWER(s_s.name) IN ('go', 'golang')", count_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_short_tokens_word_boundary(self, mock_get_db):
         """Test section I: 1-2 char search terms (e.g. q=c, q=R) use word-boundary regex and exact skill match."""
         mock_cur = MagicMock()
@@ -635,7 +635,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn(r"\yr\y", count_params_r)
         self.assertIn("LOWER(s_s.name) = LOWER(%s)", count_query_r)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_filter_normalization(self, mock_get_db):
         """Test section E: structured filter value canonicalization and bogus value suppression."""
         mock_cur = MagicMock()
@@ -685,7 +685,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("remote", count_params)
         self.assertNotIn("bogus_workplace", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_multi_select_filters(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -719,7 +719,7 @@ class TestApiEndpoints(unittest.TestCase):
         rep_query, rep_params = mock_cur.execute.call_args_list[2][0]
         self.assertIn("jp.role_type IN (%s, %s)", rep_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_stats_roles_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [("full_time", 80, 80.0), ("internship", 20, 20.0)]
@@ -732,7 +732,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data[0]["category"], "full_time")
         self.assertEqual(data[0]["count"], 80)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_stats_workplace_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [("remote", 60, 60.0), ("hybrid", 40, 40.0)]
@@ -745,7 +745,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data[0]["category"], "remote")
         self.assertEqual(data[0]["count"], 60)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_stats_companies_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [("Stripe", 15, 15.0), ("Databricks", 10, 10.0)]
@@ -758,7 +758,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data[0]["category"], "Stripe")
         self.assertEqual(data[0]["count"], 15)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_excludes_sample_and_inactive(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -775,7 +775,7 @@ class TestApiEndpoints(unittest.TestCase):
             # Default mode applies the 30-day PUBLIC visibility window (never touches is_active)
             self.assertIn("INTERVAL '2 days'", q)   # the 30-day public predicate (future-date tolerance clause)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_all_is_the_unbounded_debug_mode(self, mock_get_db):
         """
         freshness=all disables the 30-day public window (internal/debug); it still requires
@@ -798,7 +798,7 @@ class TestApiEndpoints(unittest.TestCase):
             # Still requires active status
             self.assertIn("jp.is_active = TRUE", q)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_filter_today(self, mock_get_db):
         """
         Verify freshness=today generates calendar-day date_trunc boundary predicate
@@ -829,7 +829,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.posted_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')", data_where)
         self.assertNotIn("jp.created_at", data_where)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_filter_week(self, mock_get_db):
         """
         Verify freshness=week generates 7-day interval freshness predicate
@@ -857,7 +857,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.posted_at >= NOW() - INTERVAL '7 days'", data_where)
         self.assertNotIn("jp.created_at", data_where)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_all_has_no_age_cutoff(self, mock_get_db):
         """
         Verify freshness=all includes old active official postings.
@@ -884,7 +884,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Invalid freshness", response.json()["detail"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_pagination_count(self, mock_get_db):
         """
         Verify total count accurately reflects filtered dataset and pagination limits work.
@@ -904,7 +904,7 @@ class TestApiEndpoints(unittest.TestCase):
         data_query_params = mock_cur.execute.call_args_list[1][0][1]
         self.assertEqual(data_query_params[-2:], [10, 20])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_combined_with_country_and_role_filters(self, mock_get_db):
         """
         Verify freshness filter combines seamlessly via AND with country, role_type,
@@ -929,7 +929,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("United States", count_params)
         self.assertIn("internship", count_params)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_unknown_posted_at_fallback_to_created_at(self, mock_get_db):
         """
         Verify that in freshness=all, postings with posted_at NULL fall back to created_at and receive
@@ -964,7 +964,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIsNotNone(jobs[0]["created_at"])
         self.assertEqual(jobs[0]["freshness_status"], "recently_discovered")
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_freshness_null_posted_at_excluded_from_today_and_week(self, mock_get_db):
         """
         Verify that freshness=today and freshness=week strictly generate SQL predicates
@@ -987,7 +987,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.posted_at IS NOT NULL", week_sql)
         self.assertNotIn("jp.created_at", week_sql)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_deterministic_ordering(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -1001,7 +1001,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("jp.created_at DESC", data_query)
         self.assertIn("jp.id DESC", data_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_known_recent_posted_jobs_sort_before_unknown_date_jobs(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (2,)
@@ -1060,7 +1060,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 3. Filter Options Metadata (/api/jobs/filters) ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_job_filters_endpoint(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.side_effect = [
@@ -1071,7 +1071,7 @@ class TestApiEndpoints(unittest.TestCase):
             [("full_time",), ("internship",)],   # role_types
         ]
         # Metro options come from one aggregate row: True where the public results contain a job for that metro.
-        from api.main import LOCATION_OPTIONS
+        from api.job_filters import LOCATION_OPTIONS
         mock_cur.fetchone.return_value = tuple(label in ("Vancouver", "Seattle, WA") for label in LOCATION_OPTIONS)
         mock_get_db.return_value = self._mock_db(mock_cur)
 
@@ -1102,7 +1102,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 4. Single Job Detail (/api/jobs/{job_id}) ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_single_job_success(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (
@@ -1132,7 +1132,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["description"], "Full job description in plain text.")
         self.assertEqual(data["skills"], ["PostgreSQL", "React", "TypeScript"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_workday_job_id_with_slashes(self, mock_get_db):
         job_id = "workday:company/job/Toronto/Engineer_R123"
         mock_cur = MagicMock()
@@ -1147,7 +1147,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(response.json()["job_id"], job_id)
         self.assertEqual(mock_cur.execute.call_args.args[1], (job_id,))
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_unknown_date_active_jobs_not_mislabeled_as_newly_posted(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (
@@ -1175,7 +1175,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(data["freshness_status"], "recently_discovered")
         self.assertNotEqual(data["freshness_status"], "recently_posted")
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_inactive_job_returns_gone(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.side_effect = [None, (1,)]
@@ -1187,7 +1187,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(mock_cur.execute.call_args.args[1], ("workday:company/job/123",))
         self.assertIn("is_active = FALSE", mock_cur.execute.call_args.args[0])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_single_job_not_found(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = None
@@ -1197,7 +1197,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertIn("not found", response.json()["detail"])
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_route_ordering_filters_not_routed_as_job_id(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.side_effect = [
@@ -1213,7 +1213,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 5. Security & Error Handling ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_database_error_generic_500_response(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.execute.side_effect = psycopg2.OperationalError("FATAL: password authentication failed for user 'secret_user'")
@@ -1228,7 +1228,7 @@ class TestApiEndpoints(unittest.TestCase):
 
     # --- 6. Geographic Feed Quality (Phase 6B.1) ---
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_geography_predicate_enforces_us_ca_and_useful_locations(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -1246,7 +1246,7 @@ class TestApiEndpoints(unittest.TestCase):
             self.assertIn("l.location !~*", q)
             self.assertIn("unknown|unspecified|anywhere|worldwide|global", q)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_eligible_us_ca_visible(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (2,)
@@ -1291,7 +1291,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(jobs[1]["country"], "Canada")
         self.assertEqual(jobs[1]["location"], "Toronto, ON, Canada")
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_stats_use_same_eligible_geography_population_as_jobs(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (10, 5, 4, 12, 8)
@@ -1329,7 +1329,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("l.country IN ('United States', 'Canada')", skill_query)
         self.assertIn("active_real AS", skill_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_filters_never_expose_unknown_and_only_eligible_countries(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchall.side_effect = [
@@ -1354,7 +1354,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertIn("l.country IN ('United States', 'Canada')", country_query)
         self.assertIn("loc.country IN ('United States', 'Canada')", country_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_freshness_behavior_remains_unchanged_with_geography_filter(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -1374,7 +1374,7 @@ class TestApiEndpoints(unittest.TestCase):
             # Age-based freshness predicate must NOT be present for 'all' mode
             self.assertNotIn("INTERVAL '2 days'", q)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_search_by_location_and_workplace_type(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -1414,7 +1414,7 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertNotIn("description ILIKE", count_query_skill)
         self.assertTrue(all("python" in pattern for pattern in count_params_skill))
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_stats_and_jobs_use_identical_population_and_reconcile(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (10, 5, 4, 12, 8)
@@ -1454,7 +1454,7 @@ class TestApiEndpoints(unittest.TestCase):
         countries_query = mock_cur.execute.call_args_list[0][0][0]
         self.assertIn("NOT EXISTS (\n        SELECT 1 FROM job_postings jp2", countries_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_job_recently_posted_field_behavior(self, mock_get_db):
         now = datetime.now(timezone.utc)
         mock_cur = MagicMock()
@@ -1620,7 +1620,7 @@ class TestApiDeduplication(unittest.TestCase):
     def _mock_db(self, mock_cursor):
         yield mock_cursor
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_jobs_deduplication_predicate_included_in_queries(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (0,)
@@ -1640,7 +1640,7 @@ class TestApiDeduplication(unittest.TestCase):
             self.assertNotIn("jp2.location_id = jp.location_id", q)
             self.assertNotIn("jp2.role_type = jp.role_type", q)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_overview_stats_includes_deduplication_predicate(self, mock_get_db):
         mock_cur = MagicMock()
         mock_cur.fetchone.return_value = (10, 5, 4, 8, 2)
@@ -1653,7 +1653,7 @@ class TestApiDeduplication(unittest.TestCase):
         self.assertIn("NOT EXISTS", overview_query)
         self.assertIn("FROM job_postings jp2", overview_query)
 
-    @patch("api.main.get_db_cursor")
+    @patch("api.database.get_db_cursor")
     def test_deduplication_pagination_predictability(self, mock_get_db):
         """Deduplication total and limits are cleanly preserved across pagination parameters."""
         mock_cur = MagicMock()
@@ -1704,7 +1704,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         def transaction_cursor():
             yield self.cur
 
-        with patch("api.main.get_db_cursor", transaction_cursor):
+        with patch("api.database.get_db_cursor", transaction_cursor):
             client = TestClient(app)
             path = "/api/jobs/workday%3Afixture%2Fjob%2F123"
             self.assertEqual(client.get(path).status_code, 200)
@@ -1762,7 +1762,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         # - Faire NYC has only ~50-60% boilerplate similarity and no shared req code, so both (reg:f1 and reg:f2) safely remain visible
         # - Faire Kitchener-Waterloo (reg:f3) remains distinct due to location
         # Total visible jobs: 5
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute(f"""
@@ -1791,7 +1791,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         - materially different responsibilities (e.g., Payments backend vs Mobile backend)
         MUST BOTH REMAIN VISIBLE in SQL deduplication query.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression FP Boilerplate') RETURNING id;")
@@ -1845,7 +1845,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         """
         Required SQL test: exact normalized description -> deduplicated to 1.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression Exact SQL') RETURNING id;")
@@ -1878,7 +1878,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         """
         Required SQL test: >= 90% vocabulary similarity and length ratio >= 0.80 -> deduplicated to 1.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression Sim SQL') RETURNING id;")
@@ -1916,7 +1916,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         """
         Required SQL test: shared explicit requisition code (e.g. P-160) -> deduplicated to 1.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression ReqCode SQL') RETURNING id;")
@@ -1951,7 +1951,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         but having materially different descriptions, different IDs, and different URLs
         MUST BOTH remain visible.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression Stripe') RETURNING id;")
@@ -1987,7 +1987,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         Postings sharing company, title, location, role_type and exact same canonical URL
         (with fragment stripped) MUST collapse to 1 even if descriptions differ.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression URL') RETURNING id;")
@@ -2019,7 +2019,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         If descriptions are NULL / absent, postings sharing title/location with different IDs/URLs
         do NOT collapse. Both remain visible.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression Absent Desc') RETURNING id;")
@@ -2056,7 +2056,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         different source_job_id, materially different descriptions
         EXPECTED: BOTH remain visible.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression gh_jid') RETURNING id;")
@@ -2095,7 +2095,7 @@ class TestApiDeduplicationDatabaseIntegration(unittest.TestCase):
         Without unsafe query stripping, if IDs differ and descriptions are materially different,
         keeping both is safer than false merging.
         """
-        from api.main import get_deduplication_sql_predicate
+        from api.visibility import get_deduplication_sql_predicate
         dedup_sql = get_deduplication_sql_predicate(table_alias="jp")
 
         self.cur.execute("INSERT INTO companies (name) VALUES ('Regression Tracking URL') RETURNING id;")
